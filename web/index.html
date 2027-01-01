@@ -1,0 +1,1549 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>forge-local</title>
+<style>
+:root{
+  --paper:#EDF0F3; --panel:#FFFFFF; --ink:#1C2733; --muted:#66727F; --rule:#D5DBE1; --soft:#F5F7F9;
+  --track:#1C2733; --idle:#AAB4BE; --live:#2F5BEA; --ok:#23845A; --warn:#C9840E; --bad:#C2412D; --wait:#7550C9;
+  --band:#E2E7EC;
+  --sans:"Avenir Next","Avenir","Segoe UI",system-ui,sans-serif; --mono:"SF Mono",Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#141A21; --panel:#1C242D; --ink:#E4E9EE; --muted:#93A0AD; --rule:#2D3843; --soft:#222C36;
+  --track:#D5DCE3; --idle:#55616D; --band:#1E2730; color-scheme:dark;}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{font:15px/1.5 var(--sans);color:var(--ink);background:var(--paper);display:grid;grid-template-rows:auto 1fr;grid-template-columns:minmax(0,1fr)}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+
+/* top bar */
+.bar{display:flex;align-items:center;gap:14px 20px;flex-wrap:wrap;padding:12px 24px;background:var(--panel);border-bottom:1px solid var(--rule)}
+.bar h1{white-space:nowrap;font-size:17px;font-weight:700;margin:0;letter-spacing:-.01em}
+.bar .status{flex:1 1 180px;display:flex;align-items:center;gap:10px;color:var(--muted);min-width:180px}
+.bar .status span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--idle);flex:none}
+.dot.busy{background:var(--live);box-shadow:0 0 0 0 var(--live);animation:beat 1.6s steps(4) infinite}
+.dot.failed{background:var(--bad)}.dot.completed{background:var(--ok)}.dot.waiting{background:var(--wait)}
+@keyframes beat{0%{box-shadow:0 0 0 0 rgba(47,91,234,.5)}70%{box-shadow:0 0 0 8px rgba(47,91,234,0)}100%{box-shadow:0 0 0 0 rgba(47,91,234,0)}}
+.meter{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);white-space:nowrap}
+.meter .track{width:120px;height:6px;border-radius:3px;background:var(--rule);overflow:hidden}
+.meter .fill{height:100%;background:var(--ok)}
+.chip{font-size:13px;padding:3px 10px;border-radius:12px;background:var(--soft);border:1px solid var(--rule);white-space:nowrap}
+.chip.on{border-color:var(--ok);color:var(--ok)}
+
+.live{display:flex;gap:16px;border:0;background:none;padding:4px 6px;cursor:pointer;font-size:13px;color:var(--muted);white-space:nowrap}
+.live b{color:var(--ink);font-variant-numeric:tabular-nums;font-weight:600}
+.live .hot b{color:var(--bad)}
+@media (max-width:1250px){.bar .meter{display:none}}
+.chip{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:900px){.live{display:none}}
+
+/* layout */
+.layout{display:grid;grid-template-columns:var(--side,340px) 6px minmax(0,1fr);min-height:0}
+aside{background:var(--panel);padding:20px;overflow:auto}
+main{padding:24px 28px 40px;position:relative;overflow:auto;min-width:0}
+@media (max-width:900px){.layout{grid-template-columns:minmax(0,1fr)}aside{border-bottom:1px solid var(--rule)}.vsplit{display:none}}
+
+/* drag handles */
+.vsplit,.hsplit{touch-action:none;cursor:col-resize;background:linear-gradient(var(--rule),var(--rule)) center/1px 100% no-repeat;border-radius:3px}
+.vsplit:hover,.hsplit:hover,.vsplit.drag,.hsplit.drag,.vsplit:focus-visible,.hsplit:focus-visible{background-color:color-mix(in srgb,var(--live) 22%,transparent);outline:0}
+.vsplit{border-radius:0}
+.grip{height:12px;margin:2px 0 -4px;cursor:row-resize;touch-action:none;border-radius:3px;background:radial-gradient(circle,var(--idle) 1.2px,transparent 1.5px) center/10px 100% repeat-x;opacity:.55}
+.grip:hover,.grip.drag,.grip:focus-visible{opacity:1;background-color:color-mix(in srgb,var(--live) 14%,transparent);outline:0}
+body.dragging,body.dragging *{user-select:none!important}
+body.dragcol,body.dragcol *{cursor:col-resize!important}
+body.dragrow,body.dragrow *{cursor:row-resize!important}
+/* panel views: full, summary (a few lines), line (one line), hidden (title only) */
+.panel h3{align-items:center}
+.panel h3 .ttl{flex:1;min-width:0;display:flex;gap:12px;align-items:baseline}
+.panel h3 .ttl small{margin-left:auto}
+.sum1,.sum{color:var(--muted);font-weight:400;font-size:14px}
+.sum1{display:none;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sum{display:none;margin:0;line-height:1.5;overflow:hidden;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.views{display:flex;flex:none;border:1px solid var(--rule);border-radius:6px;overflow:hidden}
+.views button{border:0;border-left:1px solid var(--rule);background:var(--soft);color:var(--muted);padding:5px 9px;cursor:pointer;display:flex;align-items:center}
+.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.views button:first-child{border-left:0}
+.views button:hover{color:var(--ink)}
+.views button[aria-pressed=true]{background:var(--panel);color:var(--ink);box-shadow:inset 0 -2px 0 var(--live)}
+.views .exp{display:none;color:var(--live)}
+.panel[data-view=summary]>:not(h3):not(.sum){display:none}
+.panel[data-view=summary]>.sum{display:-webkit-box}
+.panel[data-view=summary] h3{margin-bottom:6px}
+.panel[data-view=line]>:not(h3),.panel[data-view=hidden]>:not(h3){display:none}
+.panel[data-view=line] h3,.panel[data-view=hidden] h3{margin:0}
+.panel[data-view=line] .ttl small,.panel[data-view=hidden] .ttl small,.panel[data-view=summary] .ttl small{display:none}
+.panel[data-view=line] .sum1{display:block}
+.panel[data-view=line] .ttl{flex:none}
+.panel[data-view=line],.panel[data-view=hidden]{padding-top:10px;padding-bottom:10px}
+.panel[data-view=hidden] .views button:not(.exp){display:none}
+.panel[data-view=hidden] .views .exp{display:flex}
+.panel[data-view=hidden] .views{border-color:transparent}
+.panel.flash{animation:flash 1.2s ease-out}
+@keyframes flash{from{box-shadow:0 0 0 3px var(--live)}to{box-shadow:0 0 0 0 transparent}}
+.jump{position:sticky;top:-24px;z-index:6;margin:-24px -28px 16px;padding:8px 28px;background:color-mix(in srgb,var(--paper) 94%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--rule);display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.jump a{font-size:13.5px;font-weight:600;color:var(--muted);text-decoration:none;padding:4px 10px;border-radius:14px}
+.jump a:hover{background:var(--soft);color:var(--ink)}
+.jump a.plan{color:var(--wait)}
+.jump .all{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--muted)}
+.jump .views button{padding:3px 8px}
+.jump .views .ic{width:15px;height:15px}
+.panel,.approve{scroll-margin-top:56px}
+
+/* form */
+aside h2{font-size:15px;margin:0 0 10px}
+.modes{display:grid;gap:6px;margin-bottom:18px}
+.mode{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;padding:9px 11px;border:1px solid var(--rule);border-radius:8px;cursor:pointer}
+.mode input{grid-row:span 2;margin-top:4px;accent-color:var(--live)}
+.mode b{font-size:14px;font-weight:600}.mode small{color:var(--muted);font-size:12.5px;line-height:1.35}
+.mode:has(input:checked){border-color:var(--live);background:color-mix(in srgb,var(--live) 7%,transparent)}
+label.f{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}
+label.f small{font-weight:400;color:var(--muted)}
+input[type=text],input[type=password],input[type=number],select,textarea{width:100%;padding:8px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--soft)}
+textarea{resize:vertical;min-height:120px}
+.toggle{display:flex;gap:8px;align-items:center;font-size:14px;margin:12px 0}
+.toggle input{accent-color:var(--live)}
+.actions{display:flex;gap:8px;margin:14px 0 4px;flex-wrap:wrap}
+.btn{padding:8px 16px;border-radius:6px;border:1px solid var(--rule);background:var(--soft);cursor:pointer;font-weight:600}
+.btn.primary{background:var(--live);border-color:var(--live);color:#fff}
+.btn.stop{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,var(--rule))}
+.btn:disabled{opacity:.45;cursor:default}
+details.agents{margin-top:22px;border-top:1px solid var(--rule);padding-top:14px}
+details summary{cursor:pointer;font-weight:600;font-size:14px}
+.agents dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px;margin:10px 0 0}
+.agents dt{color:var(--muted)}
+.agents dd{margin:0}
+.lesson{margin-top:18px;border-top:1px solid var(--rule);padding-top:14px}
+.lesson p{font-size:13px;color:var(--muted);margin:2px 0 8px}
+
+.joblist{list-style:none;margin:0 0 20px;padding:0}
+.joblist li{border-top:1px solid var(--rule)}
+.joblist li:last-child{border-bottom:1px solid var(--rule)}
+.joblist button{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 8px;cursor:pointer}
+.joblist button:disabled{cursor:default}
+.joblist button:not(:disabled):hover{background:var(--soft)}
+.joblist li.open button{background:color-mix(in srgb,var(--live) 9%,transparent)}
+.joblist b{display:block;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.joblist span{font-size:12.5px;color:var(--muted)}
+.joblist .st-waiting{color:var(--wait)}.joblist .st-running{color:var(--live)}.joblist .st-bad{color:var(--bad)}.joblist .st-completed{color:var(--ok)}
+details.agents.jobs{margin:0 0 20px;padding-top:0;border-top:0}
+.jobs .joblist{margin:8px 0 0;max-height:260px;overflow:auto}
+
+/* flow */
+.flowhead{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+.flowhead h2{font-size:24px;margin:0;letter-spacing:-.015em;font-weight:700}
+.flowhead .meta{color:var(--muted);font-size:14px}
+.jobactions{margin-left:auto;display:flex;gap:8px}
+.ask{margin:4px 0 0;color:var(--muted);font-size:14px;max-width:90ch;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.flowwrap{margin:8px 0 6px;position:relative}
+#flow{width:100%;display:block;overflow:visible}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin-bottom:26px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.empty{padding:48px 0;color:var(--muted);font-size:15px}
+.seg{fill:none;stroke-width:6;stroke-linecap:round}
+.seg.done{stroke:var(--track)}
+.seg.pending{stroke:var(--idle);stroke-dasharray:2 10}
+.seg.live{stroke:var(--live);stroke-dasharray:14 8;animation:flow 1.2s steps(6) infinite}
+/* steps(): a few repaints a second, not 120, so the page adds little GPU load */
+@keyframes flow{to{stroke-dashoffset:-22}}
+.loop{fill:none;stroke-width:2;stroke:var(--idle);stroke-dasharray:4 5}
+.loop.hot{stroke:var(--warn);stroke-dasharray:none;stroke-width:2.5}
+.looptxt{font-size:12px;fill:var(--warn);font-weight:600}
+.band{fill:var(--band)}
+.bandtog{cursor:pointer}.bandtog:hover .bandtxt,.bandtog:focus .bandtxt{fill:var(--ink);text-decoration:underline}
+.macplan{border:1px solid var(--rule);border-radius:12px;padding:12px 14px;margin:0 0 12px}
+.macplan b{display:block;margin-bottom:4px}.macplan p{margin:4px 0;color:var(--muted);font-size:13px}
+.macplan .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.lanes{margin:4px 0 8px;border:1px dashed var(--live);border-radius:14px;padding:12px 16px}
+.lanes .lhead{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+.lanes .lhead b{font-size:14px}.lanes .lhead span{color:var(--muted);font-size:13px}
+.lanes .lhead button{margin-left:auto}
+.lanes table{width:100%;border-collapse:collapse;table-layout:fixed}
+.lanes th{font-weight:400;font-size:12px;color:var(--muted);text-align:left;padding:4px 6px;border-bottom:1px solid var(--rule)}
+.lanes td{padding:8px 6px;vertical-align:top;font-size:13px;border-bottom:1px solid var(--rule)}
+.lanes tr:last-child td{border-bottom:0}
+.lanes .mach{font-weight:600}.lanes .sec,.lanes .m,.lanes .nt{color:var(--muted);font-size:12px;display:block}
+.lanes .stg{display:flex;align-items:flex-start;gap:8px}
+.lanes .stg i{width:14px;height:14px;border-radius:50%;border:3px solid var(--idle);flex:none;margin-top:2px;box-sizing:border-box}
+.lanes .stg i.done{background:var(--ok);border-color:var(--ok)}.lanes .stg i.active{background:var(--live);border-color:var(--live)}
+.lanes .stg i.warn{background:var(--warn);border-color:var(--warn)}.lanes .stg i.failed{background:var(--bad);border-color:var(--bad)}
+.lanes .stg i.skipped{border-style:dashed}
+.lanes .back{color:var(--warn);font-size:12px;display:block}
+.lanes .foot{margin-top:8px;color:var(--muted);font-size:12px}
+.bandtxt{font-size:12px;fill:var(--muted)}
+.st{stroke-width:4;fill:var(--panel)}
+.st.idle{stroke:var(--idle)} .st.done{stroke:var(--ok);fill:var(--ok)} .st.active{stroke:var(--live);fill:var(--live)}
+.st.warn{stroke:var(--warn);fill:var(--warn)} .st.failed{stroke:var(--bad);fill:var(--bad)}
+.st.waiting{stroke:var(--wait);fill:var(--wait)} .st.stopped{stroke:var(--bad)} .st.skipped{stroke:var(--idle);stroke-dasharray:3 4}
+.ring{fill:none;stroke:var(--live);stroke-width:2;animation:ring 1.6s steps(8) infinite;transform-box:fill-box;transform-origin:center}
+@keyframes ring{from{transform:scale(1);opacity:.8}to{transform:scale(1.9);opacity:0}}
+.sym{font-size:15px;font-weight:700;fill:#fff;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+.sym.dark{fill:var(--muted)}
+.lbl{font-size:13.5px;font-weight:700;fill:var(--ink);text-anchor:middle}
+.sub{font-size:12px;fill:var(--muted);text-anchor:middle}
+.note{font-size:11.5px;fill:var(--muted);text-anchor:middle;font-style:italic}
+.badge{fill:var(--ink)} .badgetxt{font-size:10.5px;fill:var(--panel);font-weight:700;text-anchor:middle;dominant-baseline:central}
+@media (prefers-reduced-motion:reduce){.seg.live,.ring,.dot.busy{animation:none}}
+
+/* this Mac */
+.mac{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+@media (max-width:760px){.mac{grid-template-columns:1fr}}
+.gauge b{font-size:20px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.gauge .name{font-weight:600;font-size:14px;display:flex;justify-content:space-between;align-items:baseline}
+.gauge .gb{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--soft);border:1px solid var(--rule);margin:6px 0}
+.gauge .gb i{display:block;height:100%;transition:width .4s}
+.gauge p{margin:0;font-size:12.5px;color:var(--muted)}
+.gauge p i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}
+.loaded{list-style:none;margin:16px 0 0;padding:0;font-size:13.5px}
+.loaded li{display:flex;gap:12px;align-items:center;padding:7px 0;border-top:1px solid var(--rule);flex-wrap:wrap}
+.loaded li b{font-weight:600}.loaded li span{color:var(--muted);flex:1}
+.loaded .btn{padding:3px 10px;font-size:13px}
+.loaded .alert{color:var(--bad)}
+
+.gauge svg{display:block;width:100%;height:44px;margin:4px 0 8px}
+.gauge polyline{fill:none;stroke:var(--live);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.gauge polygon{fill:var(--live);opacity:.12}
+.modelcols{display:grid;grid-template-columns:minmax(0,var(--a,1fr)) 28px minmax(0,var(--b,1fr));gap:0;margin-top:18px}
+@media (max-width:1000px){.modelcols{grid-template-columns:1fr;gap:18px}.modelcols>.hsplit{display:none}}
+.modelcols h4{margin:0 0 6px;font-size:14px;display:flex;justify-content:space-between;gap:10px}
+.modelcols h4 span{font-weight:600;color:var(--ok)}
+.loaded{margin:0}
+.activity{list-style:none;margin:0;padding:0;font-size:13.5px;max-height:190px;overflow:auto}
+.activity li{display:grid;grid-template-columns:62px 1fr auto;gap:0 10px;padding:6px 0;border-top:1px solid var(--rule)}
+.activity time{color:var(--muted);font-variant-numeric:tabular-nums}
+.activity small{grid-column:2/4;color:var(--muted);font-size:12.5px}
+.activity em{font-style:normal;font-variant-numeric:tabular-nums}
+.activity .unloaded em{color:var(--ok)}
+
+/* panels */
+.grid2{display:grid;grid-template-columns:minmax(0,var(--a,1.25fr)) 20px minmax(0,var(--b,1fr));gap:0}
+@media (max-width:1200px){.grid2{grid-template-columns:1fr}.grid2>.hsplit{display:none}}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:16px 18px;margin-bottom:20px;min-width:0}
+.panel h3{font-size:15px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.panel h3 small{font-weight:400;color:var(--muted);font-size:13px}
+.progress{height:8px;background:var(--soft);border:1px solid var(--rule);border-radius:4px;overflow:hidden;margin-bottom:12px}
+.progress div{height:100%;background:var(--ok);transition:width .4s}
+.items{list-style:none;margin:0;padding:0;max-height:420px;overflow:auto}
+.items li{display:grid;grid-template-columns:28px 1fr auto;gap:2px 10px;padding:9px 2px;border-top:1px solid var(--rule)}
+.items li:first-child{border-top:0}
+.items .n{color:var(--muted);font-size:13px;padding-top:1px}
+.items .t{font-weight:600;font-size:14px;min-width:0}
+.items .d{grid-column:2/4;font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
+.items code{font:12px var(--mono);background:var(--soft);padding:1px 5px;border-radius:3px;color:var(--ink)}
+.pill{font-size:12px;padding:1px 9px;border-radius:10px;border:1px solid currentColor;white-space:nowrap;height:fit-content}
+.pill.pending{color:var(--muted)}.pill.running{color:var(--live)}.pill.done{color:var(--ok)}.pill.parked{color:var(--bad)}
+.usage .totals{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.usage .totals div{background:var(--soft);border-radius:6px;padding:8px 10px}
+.usage .totals b{display:block;font-size:20px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.usage .totals span{font-size:12.5px;color:var(--muted)}
+.models{list-style:none;margin:0;padding:0}
+.models li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:7px 0;border-top:1px solid var(--rule);font-size:13.5px}
+.models li:first-child{border-top:0}
+.models .bar2{grid-column:1/3;height:5px;background:var(--soft);border-radius:3px;overflow:hidden}
+.models .bar2 div{height:100%;background:var(--live)}
+.models .bar2 div.paid{background:var(--warn)}
+.models .num{color:var(--muted);font-variant-numeric:tabular-nums}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--rule);margin:-4px 0 14px}
+.tabs button{border:0;background:none;padding:8px 12px;cursor:pointer;color:var(--muted);font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--live)}
+.files{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
+.files a{font-size:13px;padding:5px 11px;border:1px solid var(--rule);border-radius:6px;text-decoration:none;color:var(--ink);background:var(--soft)}
+.files a:hover{border-color:var(--live)}
+.doc{max-width:78ch;font-size:15px;line-height:1.6}
+.doc h1{font-size:26px;line-height:1.2;margin:0 0 12px}
+.doc h2{font-size:20px;margin:28px 0 8px;padding-top:12px;border-top:1px solid var(--rule)}
+.doc h3{font-size:16px;margin:20px 0 6px}
+.doc table{border-collapse:collapse;width:100%;font-size:13.5px;margin:10px 0;display:block;overflow:auto}
+.doc th,.doc td{border:1px solid var(--rule);padding:5px 8px;text-align:left;vertical-align:top}
+.doc th{background:var(--soft)}
+.doc pre{background:var(--soft);border:1px solid var(--rule);padding:10px 12px;border-radius:6px;overflow:auto;font:12.5px/1.5 var(--mono)}
+.doc code{font:13px var(--mono);background:var(--soft);padding:1px 4px;border-radius:3px}
+.doc pre code{background:none;padding:0}
+.doc blockquote{margin:10px 0;padding:2px 14px;border-left:3px solid var(--rule);color:var(--muted)}
+.doc .mmd{margin:12px 0;padding:12px;border:1px solid var(--rule);border-radius:6px;background:var(--panel);overflow:auto}
+.doc .mmd svg{max-width:100%;height:auto}
+.doc .mmd p{font-size:12.5px;color:var(--muted);margin:0 0 6px}
+.doc li{margin:2px 0}
+.muted{color:var(--muted)}
+.log{font:12.5px/1.6 var(--mono);max-height:320px;overflow:auto;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.log div{padding:1px 0}
+.log time{color:var(--muted);margin-right:10px}
+.log .err{color:var(--bad)}.log .warn{color:var(--warn)}.log .ok{color:var(--ok)}
+.hint{background:color-mix(in srgb,var(--wait) 10%,transparent);border:1px solid color-mix(in srgb,var(--wait) 40%,transparent);padding:10px 12px;border-radius:6px;font-size:14px;margin-bottom:14px}
+.btn{display:inline-block;text-decoration:none;color:inherit;font-size:14.5px;line-height:1.4}
+.btn.primary{color:#fff}
+.approve{border-color:var(--wait);border-left-width:5px;margin-top:14px}
+.approve h3{margin-bottom:6px}
+.approve p{margin:0 0 10px;max-width:90ch}
+.approve .facts{color:var(--muted);font-size:14px}
+.approve .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0 4px}
+.approve details{margin-top:10px}
+.approve textarea{min-height:70px;margin:8px 0}
+.runchip{background:color-mix(in srgb,var(--live) 12%,transparent);border-color:var(--live);color:var(--live)}
+.st-running{color:var(--live)}
+/* models dialog */
+dialog{border:1px solid var(--rule);border-radius:10px;background:var(--panel);color:var(--ink);padding:0;width:min(860px,94vw);max-height:88vh;resize:both;overflow:auto}
+dialog::backdrop{background:rgba(10,16,22,.5)}
+.dlg{padding:20px 24px 24px}
+.dlg h2{margin:0 0 4px;font-size:20px}
+.dlg .lead{color:var(--muted);font-size:14px;margin:0 0 16px;max-width:75ch}
+.dlg .top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.role{border-top:1px solid var(--rule);padding:14px 0}
+.role .head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.role .head b{font-size:15px}
+.role .about{color:var(--muted);font-size:13.5px;margin:2px 0 8px}
+.role .sel{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px}
+.role .sel label{font-size:12.5px;color:var(--muted)}
+.role .sel select{margin-top:2px}
+.role .row{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.role .row .btn{padding:5px 12px;font-size:14px}
+.tag{font-size:12px;padding:1px 9px;border-radius:10px;border:1px solid currentColor}
+.tag.def{color:var(--muted)}.tag.pin{color:var(--live)}.tag.bad{color:var(--bad)}
+.err{color:var(--bad);font-size:13.5px}
+.lim{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;padding:9px 0;border-top:1px solid var(--rule)}
+.lim small{grid-column:1;color:var(--muted);font-size:12.5px}
+.lim .ctl{grid-row:1/3;grid-column:2;display:flex;gap:8px;align-items:center}
+.lim input{width:86px;text-align:right}
+.remotes{margin-top:20px}
+.remotes h4{margin:0 0 8px;font-size:14px}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.rcard{border:1px solid var(--rule);border-radius:8px;padding:12px 14px;font-size:13.5px}
+.rcard .rh{display:flex;gap:8px;align-items:center}
+.rcard .rh b{font-size:14.5px}
+.rcard .rh small{margin-left:auto;color:var(--muted)}
+.rcard .addr{color:var(--muted);font-size:12.5px;margin:2px 0 8px;overflow-wrap:anywhere}
+.rcard .bar2{height:8px;border-radius:4px;background:var(--soft);overflow:hidden;margin:6px 0 2px}
+.rcard .bar2 i{display:block;height:100%;background:var(--live)}
+.rcard ul{list-style:none;margin:8px 0 0;padding:0}
+.rcard li{display:flex;gap:8px;align-items:center;padding:5px 0;border-top:1px solid var(--rule);flex-wrap:wrap}
+.rcard li b{flex:1}
+.rcard li span{color:var(--muted);flex:1 1 100%;order:3}
+.rcard .btn{padding:2px 9px;font-size:12.5px}
+.sdot{width:9px;height:9px;border-radius:50%;background:var(--idle);flex:none}
+.sdot.on{background:var(--ok)}.sdot.down{background:var(--bad)}
+.mrow{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--rule)}
+.mrow .info{min-width:0}
+.mrow .info b{font-size:14.5px}
+.mrow .info small{display:block;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.mrow .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.mrow .acts .btn{padding:4px 10px;font-size:13px}
+.addm{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto auto;gap:8px;align-items:end;margin-top:12px}
+.addm label{font-size:12.5px;color:var(--muted);display:flex;flex-direction:column;gap:3px}
+.addm input{width:100%}
+@media (max-width:700px){.addm{grid-template-columns:1fr}}
+.setup{font-size:13.5px;margin-top:10px}
+.setup pre{white-space:pre-wrap}
+.alertchip{border-color:var(--bad);color:var(--bad);cursor:pointer}
+#paidChip{cursor:pointer;background:none;font:inherit}
+.lockbanner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid var(--bad);border-left-width:5px;background:var(--panel);border-radius:8px;padding:10px 14px;margin:0 0 14px}
+.lockbanner span{flex:1;min-width:240px}
+.lockbanner input{width:220px}
+.keysbox{border:1px solid var(--rule);border-radius:8px;padding:12px 14px;margin:8px 0 4px;font-size:14px}
+.keysbox .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.keysbox input{width:220px}
+.ptype{font-size:12px;color:var(--muted);border:1px solid var(--rule);border-radius:10px;padding:0 8px;margin-left:6px;font-weight:400}
+.pextra{grid-column:2/4;background:var(--soft);border-radius:6px;padding:10px 12px;font-size:13.5px}
+.pextra table{width:100%;border-collapse:collapse}
+.pextra td,.pextra th{padding:4px 6px;text-align:left;border-bottom:1px solid var(--rule)}
+.pextra input{width:100%;padding:4px 6px}
+.pextra .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.addp{border:1px solid var(--rule);border-radius:8px;padding:12px 14px;margin-top:12px}
+.addp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px 12px;margin-top:8px}
+.addp label{font-size:12.5px;color:var(--muted);display:flex;flex-direction:column;gap:3px}
+.addp label.inline{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-size:13.5px}
+.addp input[type=text],.addp input[type=number],.addp input[type=password],.addp select{width:100%}
+.addp fieldset{border:1px dashed var(--rule);border-radius:6px;margin:10px 0 0;padding:8px 12px}
+.addp legend{font-size:13px;color:var(--muted);padding:0 4px}
+.rcard .meter2{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--muted);margin-top:6px}
+.rcard .acts2{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.toast{position:fixed;bottom:20px;right:20px;background:var(--bad);color:#fff;padding:10px 16px;border-radius:6px;max-width:420px;font-size:14px;display:none}
+</style></head>
+<body>
+<header class="bar">
+  <h1>forge-local</h1>
+  <div class="status"><i class="dot" id="dot"></i><span id="statusText">Starting…</span></div>
+  <button class="live" id="live" title="Show details" onclick="document.getElementById('macPanel').scrollIntoView({behavior:'smooth'})"></button>
+  <span class="chip runchip" id="runChip" hidden></span>
+  <button class="btn" id="modelsBtn" title="Choose which model does each job">Models</button>
+  <button class="chip" id="paidChip" title="Paid providers that are ready. Click to manage them.">Paid</button>
+  <div class="meter" title="Estimated Claude spend this month"><span id="spendText"></span><div class="track"><div class="fill" id="spendFill"></div></div></div>
+</header>
+
+<div class="layout" id="layout">
+<aside>
+  <div id="unfinishedBox" hidden><h2>Unfinished jobs</h2><ul class="joblist" id="unfinished"></ul></div>
+  <details class="agents jobs" id="finishedBox" hidden><summary>Completed jobs</summary><ul class="joblist" id="finished"></ul></details>
+  <h2>New job</h2>
+  <div class="modes" id="modes">
+    <label class="mode"><input type="radio" name="mode" value="code" checked><b>Generate code</b><small>Plan services, then write and test them task by task</small></label>
+    <label class="mode"><input type="radio" name="mode" value="docgen"><b>Generate a document</b><small>Requirements, design or technical specification</small></label>
+    <label class="mode"><input type="radio" name="mode" value="docreview"><b>Review a document</b><small>Check a design or requirement doc against requirements, with comments in Word</small></label>
+    <label class="mode"><input type="radio" name="mode" value="review"><b>Review code</b><small>Detailed review of a project folder</small></label>
+    <label class="mode"><input type="radio" name="mode" value="docs"><b>Document code</b><small>Write documentation for a project folder</small></label>
+  </div>
+
+  <div id="f-docType"><label class="f" for="docType">Document type</label><select id="docType"></select></div>
+  <div id="f-path"><label class="f" for="path" id="pathLabel">Path</label><input type="text" id="path" autocomplete="off"></div>
+  <div id="f-req"><label class="f" for="requirements">Requirements file <small>.docx, .md or .txt</small></label><input type="text" id="requirements" autocomplete="off" placeholder="~/Documents/requirements.docx"></div>
+  <label class="f" for="prompt" id="promptLabel">What do you need?</label>
+  <textarea id="prompt"></textarea>
+  <label class="toggle" id="f-refine"><input type="checkbox" id="refine" checked> Optimize my prompt first</label>
+  <label class="toggle" id="f-agentic" title="The coder and reviewer can list, read and search the project's files, rerun the approved check, and split a task that is too big. Works best with Claude."><input type="checkbox" id="agentic" checked> Let agents use tools: read and search files, rerun checks, split big tasks</label>
+  <label class="toggle" title="No paid APIs and no rented GPUs: only this Mac and machines on your own network"><input type="checkbox" id="localOnly"> Local only: keep this job on my Mac and network</label>
+  <div class="actions">
+    <button class="btn primary" id="start">Start</button>
+    
+    
+  </div>
+
+  <details class="agents"><summary>Agents and models</summary>
+    <dl id="roles"></dl>
+    <p class="muted" style="font-size:12.5px">The first model does the job; the next ones take over if it fails. Press Models at the top to pin a different model for any of them.</p>
+  </details>
+
+  <div class="lesson">
+    <label class="f" for="lesson" style="margin-top:0">Teach a lesson</label>
+    <p>Added to every future prompt, so the agents stop repeating a mistake.</p>
+    <input type="text" id="lesson" placeholder="Use constructor injection, never field injection">
+    <div class="actions"><button class="btn" id="teach">Save lesson</button></div>
+  </div>
+</aside>
+<div class="vsplit" id="vsplit" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the sidebar" title="Drag to resize. Double-click to reset."></div>
+
+<main>
+  <nav class="jump" id="jump" aria-label="Go to a panel">
+    <a href="#approve" class="plan" id="jumpPlan" data-go="approve" hidden>Approve plan</a>
+    <a href="#p-flow" data-go="p-flow">Flow</a><a href="#macPanel" data-go="macPanel" id="jumpMac">This Mac</a><a href="#p-tasks" data-go="p-tasks">Tasks</a>
+    <a href="#p-usage" data-go="p-usage">Usage</a><a href="#p-output" data-go="p-output">Output</a><a href="#p-timeline" data-go="p-timeline">Timeline</a>
+    <span class="all">All panels <span class="views" id="allViews"></span></span>
+  </nav>
+  <div class="lockbanner" id="lockBanner" hidden>
+    <span>Your API keys are locked. Paid providers are skipped until you unlock them; local models keep working.</span>
+    <input type="password" id="unlockPass" placeholder="Passphrase" autocomplete="current-password"><button class="btn primary" id="unlockBtn">Unlock</button>
+  </div>
+  <div class="flowhead"><h2 id="jobTitle">No job yet</h2><span class="meta" id="jobMeta"></span>
+    <span class="jobactions"><button class="btn primary" id="resume" hidden>Resume</button><button class="btn stop" id="stop" hidden>Stop</button></span></div>
+  <p class="ask" id="jobAsk"></p>
+  <section class="panel approve" id="approve" hidden>
+    <h3><span>Your plan is ready. Nothing has run yet.</span><small id="approveFacts"></small></h3>
+    <p id="approveSummary"></p>
+    <div class="hint" id="approveWarn" hidden></div>
+    <p class="facts" id="approveCmds"></p>
+    <div class="acts">
+      <a class="btn" id="openPlan" target="_blank" rel="noopener">Open plan (HTML)</a>
+      <a class="btn" id="dlPlan">Download plan.md</a>
+      <button class="btn primary" id="run">Approve and run</button>
+    </div>
+    <details><summary>Ask for changes first</summary>
+      <textarea id="changes" placeholder="For example: use PostgreSQL instead of H2, and add a health endpoint to each service."></textarea>
+      <button class="btn" id="revise">Ask for changes</button>
+      <p class="muted" style="font-size:13px;margin:6px 0 0">The planner rewrites the plan and the reviewer checks it again. You can also edit .plan/plan.json in the job folder: edits are used when you approve.</p>
+    </details>
+  </section>
+  <section class="panel" id="p-flow" data-key="flow"><h3><span>Flow</span></h3>
+  <div class="flowwrap" id="flowwrap"><svg id="flow" role="img" aria-label="Agent flow"></svg></div>
+  <div class="lanes" id="lanes" hidden></div>
+  <div class="legend" id="legend">
+    <span><i style="background:var(--live)"></i>Working</span><span><i style="background:var(--ok)"></i>Done</span>
+    <span><i style="background:var(--warn)"></i>Sent back for changes</span><span><i style="background:var(--wait)"></i>Waiting for you</span>
+    <span><i style="background:var(--bad)"></i>Failed or stopped</span><span><i style="border:2px solid var(--idle)"></i>Not started</span>
+  </div></section>
+
+  <section class="panel" id="macPanel" data-key="mac"><h3><span id="macTitle">This Mac, live</span><small id="macPeaks"></small></h3>
+    <div class="mac" id="mac"></div>
+    <div class="modelcols" id="mc"><div><h4>Models in memory</h4><ul class="loaded" id="loaded"></ul></div>
+    <div class="hsplit" id="split-mc" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the two lists" title="Drag to resize. Double-click to reset."></div>
+    <div><h4>Loaded and unloaded <span id="freed"></span></h4><ul class="activity" id="activity"></ul></div></div>
+    <div class="remotes" id="remotes" hidden><h4>Other machines</h4><div class="rgrid" id="rgrid"></div></div></section>
+
+  <div class="grid2" id="g2">
+    <section class="panel" id="p-tasks" data-key="tasks"><h3><span id="itemsTitle">Tasks</span><small id="itemsCount"></small></h3>
+      <div class="progress"><div id="itemsBar" style="width:0"></div></div>
+      <ul class="items" id="items"></ul></section>
+    <div class="hsplit" id="split-g2" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the two panels" title="Drag to resize. Double-click to reset."></div>
+    <section class="panel usage" id="p-usage" data-key="usage"><h3>Model usage <small>this job</small></h3>
+      <div class="totals"><div><b id="tCalls">0</b><span>model calls</span></div><div><b id="tTokens">0</b><span>tokens</span></div><div><b id="tCost">$0.00</b><span>Claude cost</span></div></div>
+      <ul class="models" id="models"></ul></section>
+  </div>
+
+  <section class="panel" id="p-output" data-key="output"><h3><span>Output</span><small id="folder"></small></h3>
+    <div class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-tab="output" aria-selected="true">Result</button>
+      <button role="tab" data-tab="plan" aria-selected="false">Plan</button>
+      <button role="tab" data-tab="prompt" aria-selected="false">Optimized prompt</button>
+    </div>
+    <div class="files" id="files"></div>
+    <div id="outBody" data-grip="output" style="overflow:auto">
+    <div id="tab-output" class="doc"></div>
+    <div id="tab-plan" class="doc" hidden></div>
+    <div id="tab-prompt" class="doc" hidden></div></div>
+  </section>
+
+  <section class="panel" id="p-timeline" data-key="timeline"><h3>Timeline <small id="eventsCount"></small></h3><div class="log" id="log"></div></section>
+</main>
+</div>
+<dialog id="modelsDlg" aria-labelledby="dlgTitle"><div class="dlg">
+  <div class="top"><div><h2 id="dlgTitle">Models and limits</h2>
+    <p class="lead">Each agent uses its first model. The next ones take over if it fails. Pin a choice and it is kept across upgrades and restarts. Changes apply from the next model call, also in jobs that are running.</p></div>
+    <button class="btn" id="dlgClose">Close</button></div>
+  <p class="err" id="dlgProblem"></p>
+  <h2 style="font-size:17px;margin:6px 0 2px">Providers</h2>
+  <p class="lead" style="margin-bottom:6px">Everything that runs models: this Mac, machines on your network, rented GPUs, and paid APIs. Each GPU has its own queue, so jobs on different GPUs run at the same time. "Any machine" tries the Ollama machines in this order.</p>
+  <div class="keysbox" id="keysBox"></div>
+  <div id="providerList"></div>
+  <div class="addp">
+    <b id="addTitle">Add a provider</b>
+    <div class="grid">
+      <label>Kind<select id="pType">
+        <option value="api">Paid API with a key (OpenRouter, Groq, DeepSeek, Mistral, Together, xAI…)</option>
+        <option value="network">Ollama on my network (another laptop or PC with an NVIDIA GPU)</option>
+        <option value="rented">Rented GPU running Ollama, over SSH (Vast.ai, GHive, any cloud GPU)</option>
+        <option value="compat">OpenAI-compatible server (vLLM, llama.cpp, other hosts)</option>
+      </select></label>
+      <label data-for="api">Service<select id="pService">
+        <option value="">Choose…</option>
+        <option value="OpenRouter|https://openrouter.ai/api/v1">OpenRouter (hundreds of models, one key)</option>
+        <option value="Groq|https://api.groq.com/openai/v1">Groq</option>
+        <option value="DeepSeek|https://api.deepseek.com/v1">DeepSeek</option>
+        <option value="Mistral|https://api.mistral.ai/v1">Mistral</option>
+        <option value="Together|https://api.together.xyz/v1">Together AI</option>
+        <option value="xAI Grok|https://api.x.ai/v1">xAI (Grok)</option>
+        <option value="Fireworks|https://api.fireworks.ai/inference/v1">Fireworks</option>
+        <option value="|">Other OpenAI-compatible API</option>
+      </select></label>
+      <label>Name<input type="text" id="pName" maxlength="30" placeholder="NVIDIA laptop"></label>
+      <label data-for="network compat api">Address<input type="text" id="pUrl" spellcheck="false" autocapitalize="off" placeholder="http://192.168.1.20:11434"></label>
+      <label data-for="compat">Where it runs<select id="pWhere"><option value="rented">Rented or on the internet</option><option value="network">On my own network</option></select></label>
+      <label data-for="compat api"><span id="pKeyLabel">API key (optional, stored encrypted)</span><input type="password" id="pKey" autocomplete="off"></label>
+      <label data-for="rented compat">Price per hour, USD<input type="number" id="pHourly" min="0" max="100" step="0.01" placeholder="0.45"></label>
+      <label data-for="rented compat api">Monthly budget, USD (0 = only the overall one)<input type="number" id="pCap" min="0" max="10000" step="1" value="0"></label>
+    </div>
+    <fieldset data-for="rented"><legend>SSH connection: no API key needed (nothing on the GPU is exposed to the internet)</legend>
+      <div class="grid">
+        <label data-novast>SSH host<input type="text" id="pHost" spellcheck="false" autocapitalize="off" placeholder="ssh4.vast.ai or 203.0.113.7"></label>
+        <label data-novast>SSH port<input type="number" id="pPort" min="1" max="65535" placeholder="22"></label>
+        <label>SSH user<input type="text" id="pUser" value="root" spellcheck="false" autocapitalize="off"></label>
+        <label>SSH key file on this Mac<input type="text" id="pKeyFile" value="~/.ssh/id_ed25519" spellcheck="false" autocapitalize="off"></label>
+        <label>Ollama port on the GPU<input type="number" id="pRemote" value="11434" min="1" max="65535"></label>
+      </div>
+      <details id="vastBox" style="margin-top:10px"><summary>Optional: let the app start and stop a Vast.ai GPU (needs a Vast.ai API key)</summary>
+        <div class="grid"><label>Vast.ai instance ID (then host and port are read from Vast.ai, and the price too)<input type="text" id="pInstance" placeholder="12345678" inputmode="numeric"></label></div>
+      </details>
+    </fieldset>
+    <fieldset data-for="rented" data-vast><legend>Saving money on Vast.ai</legend>
+      <div class="grid">
+        <label class="inline"><input type="checkbox" id="pAutoStart" checked> Start it when a job needs one of its models</label>
+        <label>Stop it after this many idle minutes (0 = never)<input type="number" id="pAutoStop" min="0" max="1440" value="15"></label>
+        <label>While it starts, wait this many minutes (0 = use fallback models instead)<input type="number" id="pWait" min="0" max="30" value="0"></label>
+        <label id="vastKeyField">Vast.ai API key (stored encrypted)<input type="password" id="pVastKey" autocomplete="off"></label>
+      </div>
+    </fieldset>
+    <div class="row" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+      <button class="btn" id="pTest" data-for="network compat rented api">Test</button>
+      <button class="btn primary" id="pSave">Add provider</button>
+      <button class="btn" id="pCancel" hidden>Cancel editing</button>
+    </div>
+    <p class="muted" id="pMsg" style="font-size:13.5px;min-height:1.2em;margin:6px 0 0"></p>
+    <details class="setup"><summary>How to add another paid API (OpenRouter, Groq, DeepSeek…)</summary>
+      <ol>
+        <li>Claude, ChatGPT and Gemini are already in the list above: use their <b>Add key</b> button.</li>
+        <li>For any other service, choose <b>Paid API with a key</b> as the kind, pick the service (or type its OpenAI-compatible address), paste the key and press <b>Test</b>. The key is encrypted twice, like the others.</li>
+        <li>After adding it, press <b>Prices</b> on its row and enter the price per million tokens for the models you use, so the budget counts them. Then pick its models under Agents.</li>
+        <li>Check the address in the service's own documentation if Test fails: these change from time to time.</li>
+      </ol></details>
+    <details class="setup"><summary>How to set up a machine on your network</summary>
+      <ol>
+        <li>Install Ollama from ollama.com and pull models there, for example <code>ollama pull qwen2.5-coder:32b</code>.</li>
+        <li>Let Ollama accept connections from the network. Windows: add a user environment variable <code>OLLAMA_HOST</code> = <code>0.0.0.0</code> and restart Ollama from the tray. Linux: <code>sudo systemctl edit ollama</code>, add the lines below, then <code>sudo systemctl restart ollama</code>. Mac: <code>launchctl setenv OLLAMA_HOST 0.0.0.0</code> and restart Ollama.
+          <pre>[Service]
+Environment="OLLAMA_HOST=0.0.0.0"</pre></li>
+        <li>Allow port 11434 in its firewall for your home network only, and give it a fixed address in your router.</li>
+      </ol></details>
+    <details class="setup"><summary>How to set up a rented GPU (Vast.ai, GHive)</summary>
+      <ol>
+        <li>Add your SSH public key to the provider (Vast.ai: Account, Keys). Use a key without a passphrase, or load it into the macOS agent with <code>ssh-add --apple-use-keychain ~/.ssh/id_ed25519</code>.</li>
+        <li>Rent a GPU with enough memory for your models (a 32B model needs about 24 GB) and an Ollama image or plain Ubuntu. On plain Ubuntu, in its terminal: <code>curl -fsSL https://ollama.com/install.sh | sh</code>, then <code>ollama serve &amp;</code>.</li>
+        <li>Pull the models there, for example <code>ollama pull qwen2.5-coder:32b</code>. Keep Ollama listening on 127.0.0.1: the app reaches it through SSH, so it is never open to the internet.</li>
+        <li>Vast.ai: copy the instance ID and create an API key (Account, API keys) so the app can start and stop it and read its price. A stopped instance keeps its disk (small storage charge) but its GPU can be rented by someone else meanwhile; if a start fails, jobs use their fallback models.</li>
+        <li>GHive or others: give the SSH host and port and the hourly price. The app counts the cost while it answers and warns you when it sits idle, but you stop it in their console.</li>
+      </ol></details>
+  </div>
+  <h2 style="font-size:17px;margin:22px 0 4px">Agents</h2>
+  <div id="roleList"></div>
+  <h2 style="font-size:17px;margin:22px 0 4px">Limits</h2>
+  <div class="macplan" id="macPlan" hidden></div>
+  <div id="limitList"></div>
+</div></dialog>
+<div class="toast" id="toast" role="alert"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const NS = 'http://www.w3.org/2000/svg';
+let sel = ''; try { sel = localStorage.getItem('orch-job') || ''; } catch {}
+function select(id){ sel = id; try { localStorage.setItem('orch-job', id); } catch {} userTab = false; tab = 'output'; }
+let S = null, lastFlow = '', lastReport = null, lastPlan = '', lastPrompt = '', lastEvents = -1, tab = 'output', userTab = false;
+
+const MODES = {
+  code:      {path:null, req:false, doc:false, refine:true, prompt:'What should be built?', ph:'An order service in Java (Spring Boot) and a notification service in Node, connected over REST. Orders are stored in PostgreSQL.'},
+  docgen:    {path:['Context files or folders', 'optional, separate with ;'], req:false, doc:true, refine:true, prompt:'What is the system or feature?', ph:'A payment service for our shop: card and UPI payments, refunds, webhooks to the order service, PCI constraints.'},
+  docreview: {path:['Document to review', '.docx, .md or .txt'], req:true, doc:false, refine:false, prompt:'Requirements to check against', ph:'Paste requirements here, or give a requirements file above. Both can be used.'},
+  review:    {path:['Project folder', ''], req:false, doc:false, refine:true, prompt:'What should the review focus on?', ph:'Security, error handling and API contracts between the services.'},
+  docs:      {path:['Project folder', ''], req:false, doc:false, refine:true, prompt:'What documentation do you need?', ph:'A README for each service, the API endpoints, and how the services talk to each other.'},
+};
+const mode = () => document.querySelector('input[name=mode]:checked').value;
+
+function applyMode(){
+  const m = MODES[mode()];
+  $('f-path').hidden = !m.path; $('f-req').hidden = !m.req; $('f-docType').hidden = !m.doc; $('f-refine').hidden = !m.refine; $('f-agentic').hidden = mode() !== 'code';
+  if (m.path) { $('pathLabel').innerHTML = ''; $('pathLabel').append(m.path[0]); if (m.path[1]) { const s = document.createElement('small'); s.textContent = ' ' + m.path[1]; $('pathLabel').append(s); } }
+  $('path').placeholder = mode() === 'docreview' ? '~/Documents/design.docx' : mode() === 'docgen' ? '~/projects/orders; ~/Documents/brief.docx' : '~/projects/orders';
+  $('promptLabel').textContent = m.prompt; $('prompt').placeholder = m.ph;
+}
+document.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', () => { applyMode(); save(); if (S) renderTop(); }));
+
+// remember what was typed
+const FIELDS = ['path','requirements','prompt','docType','lesson'];
+function save(){ try { const v = {mode:mode(), refine:$('refine').checked, localOnly:$('localOnly').checked, agentic:$('agentic').checked}; FIELDS.forEach(f => v[f] = $(f).value); localStorage.setItem('orch-form', JSON.stringify(v)); } catch {} }
+function restore(){ try { const v = JSON.parse(localStorage.getItem('orch-form') || '{}');
+  FIELDS.forEach(f => { if (v[f] != null && f !== 'docType') $(f).value = v[f]; });
+  if (v.mode) { const r = document.querySelector(`input[name=mode][value=${v.mode}]`); if (r) r.checked = true; }
+  if (v.refine != null) $('refine').checked = v.refine; if (v.localOnly != null) $('localOnly').checked = v.localOnly; if (v.agentic != null) $('agentic').checked = v.agentic; window._docType = v.docType; } catch {} }
+FIELDS.forEach(f => $(f).addEventListener('input', save)); $('refine').addEventListener('change', save); $('localOnly').addEventListener('change', save); $('agentic').addEventListener('change', save);
+
+function toast(msg){ const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 6000); }
+async function post(path, body){
+  const r = await fetch(path, {method:'POST', headers:{'X-App':'1'}, body:JSON.stringify(Object.assign({job: sel}, body || {}))});
+  if (!r.ok) toast(await r.text());
+  else if (path === '/api/start') { try { select((await r.json()).job); } catch {} scrollTo0(); }
+  refresh(true);
+  return r.ok;
+}
+const scrollTo0 = () => document.querySelector('main').scrollTo({top: 0, behavior: 'smooth'});
+$('start').onclick = () => post('/api/start', {mode:mode(), prompt:$('prompt').value, path:$('path').value.trim(),
+  requirements:$('requirements').value.trim(), docType:$('docType').value, refine:$('refine').checked, localOnly:$('localOnly').checked, agentic:$('agentic').checked});
+$('run').onclick = () => post('/api/run');
+$('revise').onclick = async () => { const t = $('changes').value.trim(); if (!t) { toast('Say what should change'); return; } if (await post('/api/revise', {changes: t})) { $('changes').value = ''; $('approve').querySelector('details').open = false; } };
+$('resume').onclick = () => post('/api/resume');
+$('stop').onclick = () => post('/api/stop');
+$('teach').onclick = async () => { if (!$('lesson').value.trim()) return; if (await post('/api/lesson', {lesson:$('lesson').value})) { $('lesson').value = ''; save(); toast2('Lesson saved'); } };
+function toast2(msg){ const t = $('toast'); t.style.background = 'var(--ok)'; toast(msg); setTimeout(() => t.style.background = '', 6000); }
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; userTab = true; showTab(); });
+function showTab(){ document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab)); ['output','plan','prompt'].forEach(t => $('tab-' + t).hidden = t !== tab); }
+
+// ---------- flow diagram ----------
+function el(tag, attrs, parent, text){ const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; if (parent) parent.append(e); return e; }
+const SYM = {done:'✓', warn:'!', failed:'✕', active:'', waiting:'…', stopped:'■', skipped:'–', idle:''};
+function clip(t, n){ t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; }
+
+function drawFlow(){
+  const svg = $('flow'), nodes = S.nodes || [];
+  const W = $('flowwrap').clientWidth;
+  if (W < 100) return; // the panel is folded: drawn again when it opens
+  drawLanes();
+  const key = JSON.stringify([nodes, W, itemsDone(), (S.lanes || []).length, lanesOpen()]);
+  if (key === lastFlow) return; lastFlow = key;
+  svg.replaceChildren();
+  if (!nodes.length) { svg.setAttribute('height', 0); $('legend').hidden = true; $('jobMeta').textContent = 'Choose a job on the left and press Start.'; return; }
+  $('legend').hidden = false;
+  const pad = 64, minGap = 124, rowH = 230, top = 104;
+  const perRow = Math.max(2, Math.min(nodes.length, Math.floor((W - 2*pad) / minGap) + 1));
+  const rows = Math.ceil(nodes.length / perRow);
+  const gap = Math.min(176, (W - 2*pad) / (perRow - 1));
+  const shift = (W - 2*pad - gap*(perRow - 1)) / 2;
+  const P = nodes.map((n, i) => ({x: pad + shift + (i % perRow) * gap, y: top + Math.floor(i / perRow) * rowH, row: Math.floor(i / perRow)}));
+  const H = top + (rows - 1) * rowH + 124;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
+
+  // "repeats for each" bands
+  const [done, total] = itemsDone();
+  for (let i = 0; i < nodes.length; i++) {
+    const g = nodes[i].group; if (!g || (i > 0 && nodes[i-1].group === g && P[i-1].row === P[i].row)) continue;
+    let j = i; while (j + 1 < nodes.length && nodes[j+1].group === g && P[j+1].row === P[i].row) j++;
+    el('rect', {x: P[i].x - 58, y: P[i].y - 40, width: P[j].x - P[i].x + 116, height: 156, rx: 14, class: 'band'}, svg);
+    const nl = (S.lanes || []).length;
+    const label = nl ? `${total ? `${done} of ${total} done in ` : ''}${nl} parallel lane${nl > 1 ? 's' : ''}: ${lanesOpen() ? 'hide' : 'show'} lanes`
+      : `Repeats for ${g.replace(/^Each /, 'each ')}` + (total ? ` (${done} of ${total} done)` : '');
+    const holder = nl ? el('g', {class: 'bandtog', tabindex: 0, role: 'button', 'aria-expanded': String(lanesOpen())}, svg) : svg;
+    el('text', {x: P[i].x - 46, y: P[i].y + 105, class: 'bandtxt'}, holder, label);
+    if (nl) { holder.addEventListener('click', toggleLanes); holder.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleLanes(); } }); }
+  }
+  // track
+  for (let i = 1; i < nodes.length; i++) {
+    const a = P[i-1], b = P[i], st = nodes[i].state;
+    const cls = st === 'idle' || st === 'skipped' && nodes[i-1].state === 'idle' ? 'pending' : st === 'active' ? 'live' : 'done';
+    let d;
+    if (a.row === b.row) d = `M${a.x} ${a.y}L${b.x} ${b.y}`;
+    else { const my = (a.y + b.y) / 2; d = `M${a.x} ${a.y}C${a.x+80} ${a.y} ${a.x+80} ${my} ${a.x} ${my}L${b.x} ${my}C${b.x-80} ${my} ${b.x-80} ${b.y} ${b.x} ${b.y}`; }
+    el('path', {d, class: 'seg ' + cls}, svg);
+  }
+  // loops back to an earlier agent
+  nodes.forEach((n, i) => {
+    if (!n.loopTo) return; const j = nodes.findIndex(m => m.id === n.loopTo); if (j < 0) return;
+    const a = P[i], b = P[j], h = 30 + (i - j) * 24, y0 = a.y - 24, y1 = b.y - 24;
+    const hot = n.loops > 0;
+    el('path', {d: `M${a.x} ${y0}C${a.x} ${y0-h} ${b.x} ${y1-h} ${b.x} ${y1}`, class: 'loop' + (hot ? ' hot' : ''), 'marker-end': hot ? 'url(#arrHot)' : 'url(#arr)'}, svg);
+    if (hot) el('text', {x: (a.x + b.x) / 2, y: Math.min(y0, y1) - h * 0.75 - 6, class: 'looptxt', 'text-anchor': 'middle'}, svg, `sent back ${n.loops}×`);
+  });
+  const defs = el('defs', {}, svg);
+  [['arr', 'var(--idle)'], ['arrHot', 'var(--warn)']].forEach(([id, c]) => {
+    const m = el('marker', {id, viewBox: '0 0 10 10', refX: 5, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse'}, defs);
+    el('path', {d: 'M0 0L10 5L0 10z', fill: c}, m);
+  });
+  // stations
+  nodes.forEach((n, i) => {
+    const {x, y} = P[i], g = el('g', {}, svg);
+    el('title', {}, g, `${n.label}\n${n.note || ''}${n.model ? '\nModel: ' + n.model : ''}${n.calls ? '\nCalls: ' + n.calls : ''}`);
+    if (n.state === 'active') el('circle', {cx: x, cy: y, r: 20, class: 'ring'}, g);
+    el('circle', {cx: x, cy: y, r: 20, class: 'st ' + n.state}, g);
+    el('text', {x, y, class: 'sym' + (['idle','skipped','stopped'].includes(n.state) ? ' dark' : '')}, g, SYM[n.state] ?? '');
+    if (n.calls > 0) { el('circle', {cx: x + 17, cy: y - 17, r: 9, class: 'badge'}, g); el('text', {x: x + 17, y: y - 17, class: 'badgetxt'}, g, n.calls > 99 ? '99+' : n.calls); }
+    const lim = Math.max(14, Math.floor(gap / 7.2));
+    el('text', {x, y: y + 42, class: 'lbl'}, g, clip(n.label, lim));
+    el('text', {x, y: y + 60, class: 'sub'}, g, clip(modelFor(n), lim + 2));
+    if (n.note) el('text', {x, y: y + 77, class: 'note'}, g, clip(n.note, lim + 4));
+  });
+}
+// Parallel lanes (document review): open while the sections run, closed when done; a click decides for this job.
+function lanesOpen(){
+  if (!S || !(S.lanes || []).length) return false;
+  const saved = store.get('lanes-' + S.job);
+  if (saved != null) return saved === 'open';
+  const n = (S.nodes || []).find(x => x.id === 'secreview');
+  return !!n && n.state === 'active';
+}
+function toggleLanes(){ store.set('lanes-' + S.job, lanesOpen() ? 'closed' : 'open'); lastFlow = ''; drawFlow(); }
+function drawLanes(){
+  const box = $('lanes'), L = S.lanes || [];
+  box.hidden = !L.length || !lanesOpen();
+  if (box.hidden) { box.replaceChildren(); return; }
+  const it = S.items || [], waiting = it.filter(t => t.status === 'pending').map(t => t.id), doneIds = it.filter(t => t.status === 'done').map(t => t.id);
+  const comments = it.filter(t => t.status === 'done').reduce((a, t) => a + (parseInt(t.note) || 0), 0);
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const head = mk('div', 'lhead'); head.append(mk('b', '', 'Sections in parallel'), mk('span', '', `${comments} comments so far`));
+  const hide = mk('button', 'btn', 'Hide lanes'); hide.onclick = toggleLanes; head.append(hide);
+  const tbl = mk('table'), thead = mk('tr');
+  [['Lane', '26%'], ['Finder', '22%'], ['Review section', '26%'], ['Check comments', '26%']].forEach(([t, w]) => { const th = mk('th', '', t); th.style.width = w; thead.append(th); });
+  tbl.append(thead);
+  const stageCell = st => { const td = mk('td'), d = mk('div', 'stg'); const i = mk('i', st.state || 'idle'); i.title = st.state || 'idle'; const t = mk('div');
+    t.append(mk('span', 'm', st.model ? st.model + (st.machine && st.machine !== laneName ? ' on ' + st.machine : '') : (st.state === 'idle' ? 'waiting' : '')));
+    if (st.note) t.append(mk('span', 'nt', st.note)); d.append(i, t); td.append(d); return td; };
+  let laneName = '';
+  L.forEach(l => {
+    laneName = l.machine; const tr = mk('tr'), first = mk('td');
+    first.append(mk('span', 'mach', l.machine || 'Lane ' + l.lane));
+    first.append(mk('span', 'sec', l.state === 'done' ? 'finished' + (l.last ? ', last: ' + l.last : '') : l.section ? `section ${l.section}` + (l.title ? ' · ' + l.title : '') : 'starting'));
+    if (l.sentBack > 0) first.append(mk('span', 'back', `sent back ${l.sentBack}×`));
+    tr.append(first, stageCell(l.finder || {}), stageCell(l.review || {}), stageCell(l.check || {}));
+    tbl.append(tr);
+  });
+  const foot = mk('div', 'foot', (waiting.length ? `Waiting: sections ${rangeText(waiting)}` : 'No sections waiting') + (doneIds.length ? ` · done: ${rangeText(doneIds)}` : ''));
+  box.replaceChildren(head, tbl, foot);
+}
+function rangeText(ids){ const n = ids.map(Number).sort((a, b) => a - b), out = []; for (let i = 0; i < n.length; i++) { let j = i; while (j + 1 < n.length && n[j+1] === n[j] + 1) j++; out.push(j > i ? `${n[i]}–${n[j]}` : `${n[i]}`); i = j; } return out.join(', '); }
+function modelFor(n){
+  if ((S.lanes || []).length && (n.id === 'secreview' || n.id === 'seccheck')) return S.lanes.length + (S.lanes.length === 1 ? ' lane' : ' lanes');
+  if (n.model) return n.model;
+  if (n.role === 'you') return 'you';
+  if (n.role === 'shell') return 'shell command';
+  if (n.role === 'files' || !n.role) return '';
+  const c = (S.roles || {})[n.role]; return c && c.length ? c.map(m => refLabel(m))[0] : n.role;
+}
+function itemsDone(){ const it = S.items || []; return [it.filter(t => t.status === 'done').length, it.length]; }
+
+// ---------- markdown (escaped first, so model text can never become HTML) ----------
+const esc = t => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const inline = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*\w])\*(?!\s)(.+?)\*(?!\*)/g, '$1<em>$2</em>');
+function md(src, target){
+  const L = String(src).replace(/\r/g, '').split('\n'), out = [], diagrams = [];
+  let i = 0, list = null, para = [];
+  const flush = () => { if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; } if (list) { out.push(`</${list}>`); list = null; } };
+  const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  for (; i < L.length; i++) {
+    const line = L[i], t = line.trim();
+    if (t.startsWith('```')) { flush(); const lang = t.slice(3).trim(), code = [];
+      while (++i < L.length && !L[i].trim().startsWith('```')) code.push(L[i]);
+      if (lang === 'mermaid') { diagrams.push(code.join('\n')); out.push(`<div class="mmd" data-i="${diagrams.length - 1}"></div>`); }
+      else out.push('<pre><code>' + esc(code.join('\n')) + '</code></pre>'); continue; }
+    if (t.startsWith('|') && i + 1 < L.length && /^\|?\s*:?-{2,}/.test(L[i+1].trim())) { flush();
+      let h = '<table><thead><tr>' + cells(t).map(c => '<th>' + inline(c) + '</th>').join('') + '</tr></thead><tbody>'; i++;
+      while (i + 1 < L.length && L[i+1].trim().startsWith('|')) h += '<tr>' + cells(L[++i]).map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>';
+      out.push(h + '</tbody></table>'); continue; }
+    let m;
+    if ((m = t.match(/^(#{1,4})\s+(.*)/))) { flush(); const n = Math.min(m[1].length, 3); out.push(`<h${n}>${inline(m[2])}</h${n}>`); continue; }
+    if ((m = t.match(/^([-*+]|\d+[.)])\s+(.*)/))) { if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; }
+      const kind = /\d/.test(m[1]) ? 'ol' : 'ul'; if (list !== kind) { if (list) out.push(`</${list}>`); out.push(`<${kind}>`); list = kind; }
+      const ind = (line.length - line.trimStart().length) / 2; out.push(`<li style="margin-left:${ind * 18}px">${inline(m[2])}</li>`); continue; }
+    if (t.startsWith('>')) { flush(); out.push('<blockquote>' + inline(t.replace(/^>\s?/, '')) + '</blockquote>'); continue; }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { flush(); out.push('<hr>'); continue; }
+    if (!t) { flush(); continue; }
+    if (list) { out.push(`</${list}>`); list = null; }
+    para.push(t);
+  }
+  flush();
+  target.innerHTML = out.join('');
+  target.querySelectorAll('.mmd').forEach(div => drawDiagram(div, diagrams[+div.dataset.i]));
+}
+let mermaidReady = null;
+function loadMermaid(){
+  if (!mermaidReady) mermaidReady = new Promise(res => { const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js';
+    s.onload = () => { try { mermaid.initialize({startOnLoad: false, securityLevel: 'strict', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'neutral'}); res(true); } catch { res(false); } };
+    s.onerror = () => res(false); document.head.append(s); });
+  return mermaidReady;
+}
+let diagramId = 0;
+async function drawDiagram(div, src){
+  const pre = document.createElement('pre'); pre.textContent = src; div.replaceChildren(pre);
+  if (!(await loadMermaid())) { const p = document.createElement('p'); p.textContent = 'Diagram source. Connect to the internet to draw it here, or paste it into mermaid.live.'; div.prepend(p); return; }
+  try { const {svg} = await mermaid.render('mmd' + (++diagramId), src); div.innerHTML = svg; }
+  catch { const p = document.createElement('p'); p.textContent = 'This diagram has a syntax error, so its source is shown.'; div.prepend(p); }
+}
+
+// ---------- panels ----------
+function fmt(n){ return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n); }
+function li(parent, parts){ const e = document.createElement('li'); parts.forEach(([tag, cls, text]) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; e.append(x); }); parent.append(e); return e; }
+
+function renderItems(){
+  const items = S.items || [], [done, total] = itemsDone();
+  $('itemsTitle').textContent = S.mode === 'code' ? 'Tasks' : S.mode === 'docreview' ? 'Document sections' : S.mode === 'docgen' ? 'Sections' : 'Steps';
+  $('itemsCount').textContent = total ? `${done} of ${total} done` : '';
+  $('itemsBar').style.width = total ? (100 * done / total) + '%' : '0';
+  const ul = $('items'); ul.replaceChildren();
+  if (!items.length) { const e = document.createElement('li'); e.className = 'muted'; e.style.display = 'block';
+    e.textContent = S.mode === 'code' ? 'Tasks appear here once the plan is ready.' : S.mode === 'docgen' ? 'Sections appear here once the outline is ready.' : 'Nothing to track for this job.'; ul.append(e); return; }
+  items.forEach(t => {
+    const e = li(ul, [['span', 'n', t.id], ['span', 't', t.title || ''], ['span', 'pill ' + (t.status || 'pending'), t.status || 'pending']]);
+    const d = document.createElement('span'); d.className = 'd';
+    const bits = [];
+    if (t.model) bits.push(t.model + (t.round ? `, round ${t.round}` : ''));
+    if (t.note) bits.push(t.note);
+    d.append(bits.join('. '));
+    if (t.check) { d.append(document.createElement('br')); const c = document.createElement('code'); c.textContent = t.check; d.append('Check: ', c); }
+    if (t.openComments) { d.append(document.createElement('br')); d.append('Open comments: ' + clip(t.openComments, 220)); }
+    e.append(d);
+  });
+}
+function renderUsage(){
+  const calls = S.calls || [];
+  const tokens = calls.reduce((a, c) => a + c.in + c.out, 0), cost = calls.reduce((a, c) => a + c.cost, 0);
+  $('tCalls').textContent = calls.length; $('tTokens').textContent = fmt(tokens); $('tCost').textContent = '$' + cost.toFixed(cost < 1 ? 4 : 2);
+  const by = {}; calls.forEach(c => { const m = by[c.model] ||= {calls: 0, tokens: 0, cost: 0, paid: c.paid}; m.calls++; m.tokens += c.in + c.out; m.cost += c.cost; });
+  const max = Math.max(1, ...Object.values(by).map(m => m.tokens));
+  const ul = $('models'); ul.replaceChildren();
+  if (!calls.length) { const e = document.createElement('li'); e.className = 'muted'; e.textContent = 'No model calls yet.'; ul.append(e); return; }
+  Object.entries(by).sort((a, b) => b[1].tokens - a[1].tokens).forEach(([name, m]) => {
+    const e = li(ul, [['span', '', name], ['span', 'num', `${m.calls} calls, ${fmt(m.tokens)} tokens, ${m.paid ? '$' + m.cost.toFixed(4) : 'free'}`]]);
+    const bar = document.createElement('div'); bar.className = 'bar2'; const f = document.createElement('div'); if (m.paid) f.className = 'paid';
+    f.style.width = (100 * m.tokens / max) + '%'; bar.append(f); e.append(bar);
+  });
+}
+function spark(values){ // last five minutes, newest on the right
+  const v = values.filter(x => x != null); const s = document.createElementNS(NS, 'svg');
+  s.setAttribute('viewBox', '0 0 149 100'); s.setAttribute('preserveAspectRatio', 'none'); s.setAttribute('aria-hidden', 'true');
+  if (v.length > 1) { const pts = v.map((y, i) => `${149 - (v.length - 1 - i)},${100 - Math.min(100, y)}`);
+    el('polygon', {points: `${149 - (v.length - 1)},100 ${pts.join(' ')} 149,100`}, s); el('polyline', {points: pts.join(' ')}, s); }
+  return s;
+}
+function gauge(name, value, parts, text, trend){
+  const g = document.createElement('div'); g.className = 'gauge';
+  const n = document.createElement('div'); n.className = 'name'; const b = document.createElement('b'); b.textContent = value; n.append(name, b);
+  const bar = document.createElement('div'); bar.className = 'gb';
+  parts.forEach(([pct, color]) => { const i = document.createElement('i'); i.style.width = Math.max(0, Math.min(100, pct)) + '%'; i.style.background = color; bar.append(i); });
+  g.append(n, bar); if (trend && trend.length > 1) g.append(spark(trend));
+  text.forEach(([color, t]) => { const p = document.createElement('p'); if (color) { const i = document.createElement('i'); i.style.background = color; p.append(i); } p.append(t); g.append(p); });
+  return g;
+}
+function renderMac(){
+  const r = S.resources || {}, box = $('mac'), ul = $('loaded'), hist = r.history || []; box.replaceChildren(); ul.replaceChildren();
+  const say = (t, cls) => { const e = document.createElement('li'); const s = document.createElement('span'); if (cls) s.className = cls; s.textContent = t; e.append(s); ul.append(e); };
+  if (r.memTotal == null) { $('macPeaks').textContent = ''; say(r.error ? 'Could not read resources: ' + r.error : 'Reading memory, CPU and GPU…'); return; }
+  const gb = v => v.toFixed(1) + ' GB', pc = v => Math.round(v) + '%';
+  const models = Math.min(r.modelMem, r.memUsed), app = Math.min(r.appMem, r.memUsed - models), other = r.memUsed - models - app;
+  const M = 'var(--live)', O = 'var(--idle)', Y = 'var(--wait)';
+  box.append(
+    gauge('Memory', `${r.memUsed.toFixed(1)} of ${Math.round(r.memTotal)} GB`, [[100*models/r.memTotal, M], [100*app/r.memTotal, Y], [100*other/r.memTotal, O]],
+      [[M, 'Models ' + gb(r.modelMem)], [Y, 'This app ' + gb(r.appMem)], [O, 'Everything else ' + gb(other)], [null, `Available ${gb(Math.max(0, r.memTotal - r.memUsed))}` + (r.swap != null ? `, swap in use ${gb(r.swap)}` : '')]], hist.map(h => h[0])),
+    gauge('CPU', pc(r.cpu), [[Math.min(r.ollamaCpu, r.cpu), M], [Math.min(r.appCpu, Math.max(0, r.cpu - r.ollamaCpu)), Y], [Math.max(0, r.cpu - r.ollamaCpu - r.appCpu), O]],
+      [[M, 'Models (Ollama) ' + pc(r.ollamaCpu)], [Y, 'This app and its checks ' + pc(r.appCpu)], [O, 'Everything else ' + pc(Math.max(0, r.cpu - r.ollamaCpu - r.appCpu))], [null, `${pc(Math.max(0, 100 - r.cpu))} free across ${r.cores} cores`]], hist.map(h => h[1])),
+    r.gpu == null ? gauge('GPU', 'not readable', [], [[null, 'This system does not report GPU use.']])
+      : gauge('GPU', pc(r.gpu), [[r.gpu, M]], [[null, `All programs together, ${pc(100 - r.gpu)} free` + (r.gpuCores ? ` across ${r.gpuCores} cores` : '')], [null, 'It has no memory of its own: it shares the memory on the left.']], hist.map(h => h[2])));
+  const live = $('live'), chip = (k, v, hot) => { const s = document.createElement('span'), b = document.createElement('b'); if (hot) s.className = 'hot'; b.textContent = v; s.append(k + ' ', b); return s; };
+  live.replaceChildren(chip('RAM', `${r.memUsed.toFixed(1)}/${Math.round(r.memTotal)} GB`, r.pressure === 'high' || r.pressure === 'critical'), chip('CPU', pc(r.cpu)), ...(r.gpu == null ? [] : [chip('GPU', pc(r.gpu))]), chip('Models', gb(r.modelMem)));
+  const acts = r.activity || []; $('freed').textContent = r.freed ? `${gb(r.freed)} freed for this job` : '';
+  $('activity').replaceChildren(...(acts.length ? acts : [null]).map(a => { const e = document.createElement('li');
+    if (!a) { e.style.display = 'block'; e.className = 'muted'; e.textContent = 'Nothing loaded yet.'; return e; }
+    const t = document.createElement('time'), n = document.createElement('span'), g = document.createElement('em'); e.className = a.what;
+    t.textContent = a.time; n.textContent = (a.what === 'loaded' ? 'Loaded ' : 'Unloaded ') + a.name; g.textContent = a.what === 'loaded' ? `+${gb(a.gb)}` : `${gb(a.gb)} freed`;
+    e.append(t, n, g); if (a.why) { const w = document.createElement('small'); w.textContent = a.why.charAt(0).toUpperCase() + a.why.slice(1); e.append(w); } return e; }));
+  const p = r.peaks || {};
+  $('macPeaks').textContent = p.memUsed ? `Highest this job: ${gb(p.memUsed)} memory, ${pc(p.cpu)} CPU` + (p.gpu != null ? `, ${pc(p.gpu)} GPU` : '') : '';
+  if (r.pressure === 'high' || r.pressure === 'critical') say(`Memory pressure is ${r.pressure}. Close other apps, or use smaller models.`, 'alert');
+  if (r.ollamaError) say(r.ollamaError, 'alert');
+  else if (!r.models.length) say('No model is in memory.');
+  r.models.forEach(m => {
+    const e = document.createElement('li'), b = document.createElement('b'), s = document.createElement('span'), x = document.createElement('button');
+    const left = Math.round((new Date(m.expires) - Date.now()) / 1000);
+    b.textContent = m.name;
+    s.textContent = `${gb(m.size)} in memory, ` + (m.gpuShare >= 100 ? 'all on GPU' : `only ${m.gpuShare}% on GPU, the rest on CPU (slower and hotter)`) + (S.anyBusy || !(left > 0) || left > 86400 ? '' : `, unloads in ${left >= 60 ? Math.floor(left / 60) + 'm ' : ''}${left % 60}s`);
+    if (m.gpuShare < 100) s.className = 'alert';
+    x.className = 'btn'; x.textContent = 'Unload'; x.disabled = S.anyBusy; x.onclick = () => post('/api/unload', {model: m.name});
+    e.append(b, s, x); ul.append(e);
+  });
+}
+function renderRemotes(){
+  const paid = ['claude', 'openai', 'gemini'];
+  const ms = (S.providers || []).filter(p => !p.local && (!paid.includes(p.kind) || p.key === 'saved' || p.key === 'environment' || p.key === 'locked' || p.spent > 0)), box = $('remotes');
+  box.hidden = !ms.length; $('macTitle').textContent = ms.length ? 'Machines and providers, live' : 'This Mac, live'; $('jumpMac').textContent = ms.length ? 'Machines' : 'This Mac';
+  if (!ms.length) return;
+  box.querySelector('h4').textContent = 'Other machines and providers';
+  const $$ = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const money = v => '$' + (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(2) : v.toFixed(v ? 4 : 2));
+  const act = async (id, action) => { const r = await fetch('/api/providers', {method:'POST', headers:{'X-App':'1'}, body:JSON.stringify({action, id})}); if (!r.ok) toast(await r.text()); refresh(true); };
+  $('rgrid').replaceChildren(...ms.map(p => {
+    const c = $$('div', 'rcard'), h = $$('div', 'rh'), isPaid = paid.includes(p.kind), v = p.vastInfo || {};
+    const up = isPaid ? p.on && (p.key === 'saved' || p.key === 'environment') && p.online !== false : p.on && p.online === true;
+    const dot = $$('span', 'sdot ' + (up ? 'on' : p.on && !(p.vast && v.actual_status !== 'running') && (p.online === false || p.key === 'locked') ? 'down' : ''));
+    const st = !p.on ? 'switched off' : isPaid ? (p.key === 'locked' ? 'keys locked' : p.online === false ? 'problem' : 'ready')
+      : p.vast && v.actual_status && v.actual_status !== 'running' ? (v.actual_status === 'loading' ? 'starting' : v.actual_status || 'stopped')
+      : p.online === true ? `online, ${p.ms} ms` : p.online === false ? 'not answering' : 'checking…';
+    h.append(dot, $$('b', null, p.name), $$('small', null, st)); c.append(h);
+    const where = isPaid ? 'Paid API' : (p.where === 'rented' ? 'Rented GPU' : 'My network') + (p.url ? ' · ' + p.url : '') + (p.version ? ' · Ollama ' + p.version : '') + (v.gpu_name ? ` · ${v.num_gpus || 1}× ${v.gpu_name}` : '');
+    c.append($$('div', 'addr', where));
+    const asleep = p.vast && v.actual_status !== 'running';
+    if (asleep) c.append($$('div', 'muted', v.actual_status === 'loading' ? 'Starting on Vast.ai. Jobs use their fallback models until it is ready.' : p.vast.autoStart ? 'Stopped, so it costs only disk storage. It starts when a job needs one of its models.' : 'Stopped. Press Start GPU to use it.'));
+    else if (p.on && p.online === false && p.error && !(isPaid && !p.key)) c.append($$('div', 'err', p.error + (isPaid ? '' : '. Its models are skipped until it answers.')));
+    if (p.hourly || p.spent != null) {
+      const m = $$('div', 'meter2');
+      m.append($$('span', null, p.hourly ? `$${p.hourly.toFixed(2)}/h` + (p.billing ? ', billing now' : ', not billing') : `${(p.models || []).filter(chatModel).length} models`));
+      m.append($$('span', null, `${money(p.spent || 0)} this month` + (p.cap ? ` of ${money(p.cap)}` : '')));
+      c.append(m);
+      if (p.cap) { const bar = $$('div', 'bar2'), i = $$('i'); i.style.width = Math.min(100, 100 * (p.spent || 0) / p.cap) + '%'; if ((p.spent || 0) >= p.cap) i.style.background = 'var(--bad)'; bar.append(i); c.append(bar); }
+    }
+    if (p.billing && p.idleMin != null) {
+      const stop = p.vast && p.vast.autoStop > 0 ? Math.max(0, p.vast.autoStop - p.idleMin) : null;
+      c.append($$('div', p.idleMin >= 20 && !p.vast ? 'err' : 'muted', `Idle for ${p.idleMin} min` + (stop != null ? `, stops in about ${stop} min` : p.vast ? '' : p.idleMin >= 20 ? '. It is still billing: stop it in the provider\u2019s console if you are done.' : '')));
+    }
+    if (p.lastAction) c.append($$('div', 'muted', 'Last: ' + p.lastAction));
+    const loaded = p.loaded || [];
+    if (p.kind === 'ollama' && p.online === true) {
+      const gpu = loaded.reduce((x, l) => x + (l.gpuGb || 0), 0), tot = loaded.reduce((x, l) => x + (l.gb || 0), 0);
+      c.append($$('div', null, loaded.length ? `Models in memory: ${tot.toFixed(1)} GB, ${gpu.toFixed(1)} GB of it on the GPU` : `No model in memory. ${(p.models || []).length} installed.`));
+      if (loaded.length) { const ul = $$('ul');
+        loaded.forEach(l => { const li = $$('li'), s2 = $$('span'), x = $$('button', 'btn', 'Unload'); const share = l.gb ? Math.round(100 * l.gpuGb / l.gb) : 100;
+          s2.textContent = `${l.gb} GB, ` + (share >= 100 ? 'all on GPU' : `only ${share}% on GPU (slower)`); if (share < 100) s2.className = 'alert';
+          x.disabled = S.anyBusy; x.onclick = () => post('/api/unload', {machine: p.id, model: l.name}); li.append($$('b', null, l.name), s2, x); ul.append(li); }); c.append(ul); }
+    }
+    if (p.vast) { const a2 = $$('div', 'acts2'), running = v.actual_status === 'running';
+      const b = $$('button', 'btn', running ? 'Stop GPU now' : 'Start GPU'); b.onclick = () => act(p.id, running ? 'stop' : 'start'); a2.append(b); c.append(a2); }
+    return c; }));
+}
+function renderOutput(){
+  $('folder').textContent = S.folder ? S.folder.replace(/^\/Users\/[^/]+/, '~') : '';
+  const files = $('files'); files.replaceChildren();
+  const q = f => 'job=' + encodeURIComponent(S.job) + '&name=' + encodeURIComponent(f);
+  (S.files || []).filter(f => S.mode !== 'code' || /^plan\.(html|md)$/.test(f)).forEach(f => {
+    if (f === 'plan.html') { const v = document.createElement('a'); v.href = '/view?' + q(f); v.target = '_blank'; v.rel = 'noopener'; v.textContent = 'Open plan.html'; files.append(v); }
+    const a = document.createElement('a'); a.href = '/api/file?' + q(f); a.textContent = 'Download ' + f; files.append(a); });
+  if (S.folder) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = 'Open folder'; b.onclick = () => post('/api/open'); files.append(b); }
+
+  if (S.report !== lastReport) { lastReport = S.report;
+    if (S.report) md(S.report, $('tab-output'));
+    else { $('tab-output').innerHTML = ''; const p = document.createElement('p'); p.className = 'muted';
+      p.textContent = S.mode === 'code' ? (S.plan ? 'Code is written to the folder above. Read the plan, then press Approve and run.' : 'The plan appears under Plan when it is ready.') : 'The result appears here when the job finishes.'; $('tab-output').append(p); } }
+
+  const planKey = JSON.stringify(S.plan);
+  if (planKey !== lastPlan) { lastPlan = planKey; const box = $('tab-plan'); box.replaceChildren();
+    if (!S.plan) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'Only code jobs have a plan.'; box.append(p); }
+    else {
+      if (S.plan.needsReview) { const h = document.createElement('div'); h.className = 'hint'; h.textContent = `Planned locally by ${S.plan.plannedBy}. Read it carefully before running.`; box.append(h); }
+      const parts = [['Summary', S.plan.summary], ['Contracts', S.plan.contracts], ['Style example', S.plan.style], ['Open review comments', S.plan.openComments]];
+      parts.forEach(([h, v]) => { if (!v) return; const hh = document.createElement('h3'); hh.textContent = h; box.append(hh);
+        const pre = document.createElement('pre'); pre.textContent = typeof v === 'string' ? v : JSON.stringify(v, null, 2); box.append(pre); });
+      const hh = document.createElement('h3'); hh.textContent = 'Check commands (they run on your Mac)'; box.append(hh);
+      const pre = document.createElement('pre'); pre.textContent = S.plan.tasks.map(t => `${t.id}. ${t.check || '(no check)'}`).join('\n'); box.append(pre);
+    } }
+  if (S.refined !== lastPrompt) { lastPrompt = S.refined; const box = $('tab-prompt'); box.replaceChildren(); const p = document.createElement(S.refined ? 'pre' : 'p');
+    if (!S.refined) p.className = 'muted'; p.textContent = S.refined || 'Not optimized for this job.'; if (S.refined) p.style.whiteSpace = 'pre-wrap'; box.append(p); }
+  if (!userTab) tab = S.report ? 'output' : S.plan ? 'plan' : 'output';
+  showTab();
+}
+function renderLog(){
+  const ev = S.events || []; $('eventsCount').textContent = ev.length ? ev.length + ' events' : '';
+  const ek = S.job + ev.length; if (ek === lastEvents) return; lastEvents = ek;
+  const box = $('log'), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.replaceChildren();
+  if (!ev.length) { const d = document.createElement('div'); d.className = 'muted'; d.textContent = 'Every model call, check and review appears here.'; box.append(d); }
+  ev.forEach(e => { const d = document.createElement('div'), m = e.message;
+    d.className = /ERROR|every model failed/.test(m) ? 'err' : /feedback|failed|Trying the next|WITHOUT|rejected|parked|Stop/.test(m) ? 'warn' : /passed|Saved|done|All tasks/.test(m) ? 'ok' : '';
+    const t = document.createElement('time'); t.textContent = e.time; d.append(t, m); box.append(d); });
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+const dur = ms => { const s = Math.max(0, Math.round(ms / 1000)); return (s >= 3600 ? Math.floor(s / 3600) + 'h ' : '') + (s >= 60 ? Math.floor(s / 60) % 60 + 'm ' : '') + (s < 3600 ? s % 60 + 's' : '').trim(); };
+// time actually spent working, over every run: stops, waiting for approval and a closed app do not count
+function workedMs(){ if (!S) return 0; return (S.workedMs || 0) + (S.busy && S._at ? Date.now() - S._at : 0); }
+function thisRunMs(){ if (!S || !S.startedAt) return 0; return (S.busy || !S.endedAt ? Date.now() : S.endedAt) - S.startedAt; }
+function metaText(){ return S && S.startedAt ? (S.busy ? 'Worked for ' : 'Took ') + elapsed() + (S.created ? ', started ' + startedOn(S.created) : '') : ''; }
+function elapsed(){ if (!S || !S.startedAt) return ''; const all = workedMs(), run = thisRunMs(); return dur(all) + (run < all - 5000 ? ` (this run ${dur(run)})` : ''); }
+const startedOn = t => { if (!t) return ''; const d = new Date(t), today = new Date().toDateString() === d.toDateString(); return (today ? 'today' : d.toLocaleDateString([], {day: 'numeric', month: 'short'})) + ' at ' + d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}); };
+function renderTop(){
+  const st = S.status || 'idle', waiting = /plan ready/.test(st);
+  $('statusText').textContent = st.charAt(0).toUpperCase() + st.slice(1);
+  $('dot').className = 'dot ' + (S.busy ? 'busy' : st === 'completed' ? 'completed' : /fail|parked|interrupted/.test(st) ? 'failed' : waiting ? 'waiting' : '');
+  const K = S.keys || {}, ready = (S.providers || []).filter(p => p.on && PAID.includes(p.kind) && (p.key === 'saved' || p.key === 'environment'));
+  const pc = $('paidChip');
+  if (K.locked && K.passphrase) { pc.textContent = 'Keys locked: unlock'; pc.className = 'chip alertchip'; }
+  else { pc.textContent = ready.length ? `Paid: ${ready.length} ready` : 'No paid models'; pc.title = (ready.length ? 'Ready: ' + ready.map(p => p.name).join(', ') + '. ' : '') + 'Click to manage providers and keys.'; pc.className = 'chip' + (ready.length ? ' on' : ''); }
+  $('lockBanner').hidden = !(K.locked && K.passphrase);
+  $('spendText').textContent = `$${S.spent.toFixed(2)} of $${S.cap} paid this month`;
+  $('spendFill').style.width = Math.min(100, 100 * S.spent / S.cap) + '%'; $('spendFill').style.background = S.spent >= S.cap ? 'var(--bad)' : S.spent > .8 * S.cap ? 'var(--warn)' : 'var(--ok)';
+  $('jobTitle').textContent = S.title || 'No job yet';
+  if ((S.nodes || []).length) $('jobMeta').textContent = metaText();
+  $('jobMeta').title = 'Only the time the job was actually running. Time while it was stopped, waited for your approval or the app was closed is not counted.';
+  const full = S.running >= S.maxParallel;
+  $('start').disabled = full; $('start').title = full ? `${S.running} jobs are running, which is the limit. Stop one, wait, or raise the limit under Models.` : '';
+  $('resume').hidden = !S.canResume; $('stop').hidden = !S.busy;
+  const rc = $('runChip'); rc.hidden = !S.running; rc.textContent = S.running + (S.running === 1 ? ' job running' : ' jobs running');
+  const waitingJobs = (S.jobs || []).filter(j => j.outcome === 'waiting').length;
+  document.title = (waitingJobs ? `(${waitingJobs}) Plan ready · ` : S.running ? 'Working · ' : '') + 'forge-local';
+  renderApprove();
+  $('jobAsk').textContent = S.prompt || '';
+}
+const OUT = {waiting: 'Waiting for your approval', running: 'Running', stopped: 'Stopped', failed: 'Failed', parked: 'Needs your help', interrupted: 'Interrupted', completed: 'Completed'};
+let lastJobs = '';
+let lastApprove = '';
+function renderApprove(){
+  const box = $('approve'); box.hidden = !S.canRun || !S.plan; if (box.hidden) return;
+  const p = S.plan, tasks = p.tasks || [], files = new Set(); tasks.forEach(t => (t.files || []).forEach(f => files.add(f)));
+  const cmds = tasks.filter(t => t.check).length;
+  $('approveFacts').textContent = `${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'}, ${files.size} ${files.size === 1 ? 'file' : 'files'}, planned by ${p.plannedBy || 'a model'}`;
+  $('approveSummary').textContent = clip(p.summary || '', 500);
+  const w = $('approveWarn'); w.hidden = !p.needsReview; w.textContent = p.needsReview ? 'Planned by a local model. Read the plan carefully: it is what gets built and run.' : '';
+  $('approveCmds').textContent = cmds ? `${cmds} check ${cmds === 1 ? 'command' : 'commands'} will run on your Mac, with no sandbox. They are listed in the plan.` : 'No commands will run.';
+  const q = f => '/api/file?job=' + encodeURIComponent(S.job) + '&name=' + f;
+  $('openPlan').href = '/view?job=' + encodeURIComponent(S.job) + '&name=plan.html'; $('dlPlan').href = q('plan.md');
+  const key = S.job + ':' + JSON.stringify(p).length;
+  if (key !== lastApprove) { lastApprove = key; box.scrollIntoView({behavior: 'smooth', block: 'nearest'}); }
+}
+function renderJobs(){
+  const key = JSON.stringify([S.jobs, S.job]); if (key === lastJobs) return; lastJobs = key;
+  const all = S.jobs || [], open = all.filter(j => j.outcome !== 'completed'), done = all.filter(j => j.outcome === 'completed');
+  const fill = (ul, list) => ul.replaceChildren(...list.map(j => {
+    const li = document.createElement('li'), b = document.createElement('button'), t = document.createElement('b'), s = document.createElement('span'), st = document.createElement('span');
+    if (j.id === S.job) li.className = 'open';
+    t.textContent = j.about || j.title; b.title = j.about;
+    st.textContent = OUT[j.outcome] || j.outcome; st.className = 'st-' + (['stopped','failed','parked','interrupted'].includes(j.outcome) ? 'bad' : j.outcome);
+    s.textContent = (j.total ? `, ${j.done} of ${j.total} done` : '') + (j.created ? `. Started ${startedOn(j.created)}` : '');
+    b.append(t, st, s); b.onclick = () => { select(j.id); refresh(true); }; li.append(b); return li; }));
+  fill($('unfinished'), open); fill($('finished'), done);
+  $('unfinishedBox').hidden = !open.length; $('finishedBox').hidden = !done.length;
+}
+let lastRoles = '';
+function renderSetup(){
+  const sel = $('docType'); if (!sel.options.length && S.docTypes) { Object.entries(S.docTypes).forEach(([k, v]) => sel.add(new Option(v, k))); if (window._docType) sel.value = window._docType; }
+  const rk = JSON.stringify([S.roles, (S.providers || []).map(p => p.name)]); if (rk !== lastRoles) { lastRoles = rk; const dl = $('roles'); dl.replaceChildren(); Object.entries(S.roles || {}).forEach(([r, c]) => {
+    const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = r;
+    dd.textContent = c.map(m => refLabel(m)).join(', then '); dl.append(dt, dd); }); }
+}
+let pageVersion = '';
+let fetching = false;
+async function refresh(force){
+  if (document.hidden && !force) return; // no work while the tab is in the background
+  if (fetching && !force) return; fetching = true;
+  const want = sel;
+  try { const next = await (await fetch('/api/state?job=' + encodeURIComponent(want))).json(); if (want !== sel) { fetching = false; return; } S = next; S._at = Date.now(); if (S.job && S.job !== sel) select(S.job); }
+  catch { fetching = false; $('statusText').textContent = 'The app is not running. Start it with ./run.sh'; $('dot').className = 'dot failed'; return; }
+  fetching = false;
+  if (!pageVersion) pageVersion = S.page; else if (S.page !== pageVersion) { save(); location.reload(); return; } // the app was upgraded
+  renderSetup(); renderJobs(); renderTop(); drawFlow(); renderItems(); renderUsage(); renderMac(); renderRemotes(); renderOutput(); renderLog(); summaries();
+}
+
+// ---------- models and limits ----------
+const dlg = $('modelsDlg');
+let M = null;
+$('modelsBtn').onclick = async () => { dlg.showModal(); await loadModels(); };
+// keep the provider rows live while the dialog is open (not while a key, budget or price box is open)
+setInterval(async () => {
+  if (!dlg.open || document.querySelector('#providerList .pextra:not([hidden])') || document.querySelector('#providerList :focus')) return;
+  try { const m = await (await fetch('/api/models')).json(); M.providers = m.providers; M.keys = m.keys; renderProviders(); } catch {}
+}, 5000);
+$('paidChip').onclick = async () => { dlg.showModal(); await loadModels(); };
+$('unlockBtn').onclick = async () => { const r = await fetch('/api/keys', {method:'POST', headers:{'X-App':'1'}, body:JSON.stringify({action: 'unlock', passphrase: $('unlockPass').value})});
+  $('unlockPass').value = ''; if (!r.ok) toast(await r.text()); else { toast('Keys unlocked'); refresh(true); } };
+$('unlockPass').onkeydown = e => { if (e.key === 'Enter') $('unlockBtn').click(); };
+$('dlgClose').onclick = () => dlg.close();
+dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+async function loadModels(){
+  try { M = await (await fetch('/api/models')).json(); } catch { $('dlgProblem').textContent = 'Could not reach the app.'; return; }
+  $('dlgProblem').textContent = M.problem || '';
+  renderProviders(); renderRoles(); renderLimits(); formType();
+}
+async function setting(key, value){
+  const r = await fetch('/api/settings', {method:'POST', headers:{'X-App':'1'}, body:JSON.stringify({key, value})});
+  if (!r.ok) { const t = await r.text(); return t || 'Could not save'; }
+  await loadModels(); refresh(true); return '';
+}
+const PAID = ['claude', 'openai', 'gemini', 'api'];
+const provs = () => M.providers || [];
+const prov = id => provs().find(p => p.id === id);
+const provName = id => (prov(id) || {}).name || id;
+const bareModel = r => r.includes('@') ? r.slice(0, r.lastIndexOf('@')) : r;
+const provOf = r => r === 'claude' ? 'claude' : r.includes('@') ? r.slice(r.lastIndexOf('@') + 1) : '';
+const otherOllama = () => provs().some(p => p.kind === 'ollama' && !p.local);
+const chatModel = m => !/embed|tts|whisper|dall-e|image|audio|realtime|moderation|transcribe|search|computer-use|aqa|imagen|veo|learnlm|live/i.test(m);
+function refLabel(r, list){
+  const L = list || (S && S.providers) || provs();
+  if (r === 'claude') return (S && S.claudeModel || 'Claude') + ' (Claude)';
+  const id = provOf(r); if (!id) return r;
+  const p = L.find(x => x.id === id); return bareModel(r) + ' · ' + (p ? p.name : id);
+}
+function installedAnywhere(ref){
+  if (ref === 'claude') return true;
+  const b = bareModel(ref), id = provOf(ref), full = b.includes(':') ? b : b + ':latest';
+  const ms = provs().filter(p => id ? p.id === id : p.kind === 'ollama');
+  if (!ms.some(p => p.models)) return true; // nothing known yet
+  return ms.some(p => (p.models || []).includes(full) || (p.models || []).includes(b));
+}
+function optionsFor(sel, current, allowNone){
+  sel.replaceChildren();
+  if (allowNone) sel.add(new Option('none', ''));
+  const seen = new Set();
+  const add = (parent, v, label) => { if (!seen.has(v)) { seen.add(v); parent.append(new Option(label, v)); } };
+  const group = label => { const g = document.createElement('optgroup'); g.label = label; sel.append(g); return g; };
+  const ollama = provs().filter(p => p.kind === 'ollama' && p.on);
+  if (!otherOllama()) (M.installed || []).forEach(m => add(sel, m, m));
+  else {
+    const all = new Set(); ollama.forEach(p => (p.models || []).forEach(x => all.add(x)));
+    const any = group('Any Ollama machine (first in the list that has it)'); [...all].sort().forEach(m => add(any, m, m));
+    ollama.forEach(p => { if (!(p.models || []).length) return; const g = group('Only on ' + p.name + (p.where === 'rented' ? ' (rented)' : ''));
+      p.models.forEach(m => add(g, m + '@' + p.id, m + ' · ' + p.name)); });
+  }
+  provs().filter(p => p.kind === 'compat' && p.on).forEach(p => { const g = group(p.name + (p.where === 'rented' ? ' (rented)' : ''));
+    (p.models || []).forEach(m => add(g, m + '@' + p.id, m + ' · ' + p.name)); });
+  provs().filter(p => PAID.includes(p.kind)).forEach(p => {
+    const usable = p.on && (p.key === 'saved' || p.key === 'environment');
+    const g = group(p.name + ', paid' + (usable ? '' : p.key === 'locked' ? ' (keys locked)' : !p.on ? ' (switched off)' : ' (add a key to use)'));
+    if (p.kind === 'claude') add(g, 'claude', `Claude default (${M.claudeModel})`);
+    (p.models || []).filter(chatModel).forEach(m => add(g, m + '@' + p.id, m + ' · ' + p.name));
+  });
+  if (current && !seen.has(current)) add(sel, current, refLabel(current) + (installedAnywhere(current) ? '' : ' (not installed)'));
+  sel.add(new Option('Other model…', '__other'));
+  sel.value = current || '';
+  sel.dataset.prev = sel.value;
+  sel.onchange = () => {
+    if (sel.value !== '__other') { sel.dataset.prev = sel.value; return; }
+    const ids = provs().filter(p => !p.local).map(p => p.id).join(', ');
+    const v = (prompt(`Model name, then @ and the provider, for example gpt-5.2@openai or gemini-3.8-flash@gemini.\nProviders: ${ids}.\nA name without @ means any Ollama machine.`) || '').trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,99}(@[a-z0-9][a-z0-9-]{0,19})?$/.test(v)) { sel.value = sel.dataset.prev; if (v) toast('Not a model name'); return; }
+    if (![...sel.options].some(o => o.value === v)) sel.insertBefore(new Option(refLabel(v), v), sel.lastElementChild);
+    sel.value = v; sel.dataset.prev = v;
+  };
+}
+async function provAct(body){
+  const r = await fetch('/api/providers', {method:'POST', headers:{'X-App':'1'}, body:JSON.stringify(body)});
+  const t = await r.text(); if (!r.ok) return {error: t};
+  await loadModels(); refresh(true); try { return JSON.parse(t); } catch { return {}; }
+}
+async function keysAct(body){
+  const r = await fetch('/api/keys', {method:'POST', headers:{'X-App':'1'}, body:JSON.stringify(body)});
+  const t = await r.text(); if (!r.ok) return t || 'Failed';
+  await loadModels(); refresh(true); return '';
+}
+const money = v => '$' + (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(2) : v.toFixed(v ? 4 : 2));
+function provLine(p){
+  if (p.local) return 'Always available' + ((M.installed || []).length ? `, ${(M.installed || []).length} models installed` : '');
+  const bits = [];
+  if (p.url) bits.push(p.url);
+  if (!p.on) bits.push('switched off');
+  else if (PAID.includes(p.kind)) bits.push(p.key === 'saved' ? 'key saved, encrypted' : p.key === 'environment' ? 'key from an environment variable (not encrypted: save it here instead)' : p.key === 'locked' ? 'keys locked' : 'no API key yet');
+  if (p.on && p.online === true) bits.push(PAID.includes(p.kind) ? `${(p.models || []).filter(chatModel).length} models` : `online${p.version ? ', Ollama ' + p.version : ''}, ${p.ms} ms, ${(p.models || []).length} models`);
+  else if (p.vast && p.vastInfo && p.vastInfo.actual_status !== 'running') bits.push(p.vast.autoStart ? 'stopped, starts when a job needs it' : 'stopped');
+  else if (p.on && p.online === false && !(PAID.includes(p.kind) && !p.key)) bits.push('not answering: ' + p.error);
+  if (p.vastInfo) bits.push('Vast.ai: ' + (p.vastInfo.actual_status || 'unknown') + (p.vastInfo.gpu_name ? `, ${p.vastInfo.num_gpus || 1}× ${p.vastInfo.gpu_name}` : '') + (p.vastInfo.error ? ', ' + p.vastInfo.error : ''));
+  if (p.hourly) bits.push('$' + p.hourly.toFixed(2) + '/h');
+  if (p.spent != null) bits.push(`${money(p.spent)} this month` + (p.cap ? ` of ${money(p.cap)}` : ''));
+  return bits.join(' · ');
+}
+const TYPE = {ollama: 'Ollama', compat: 'OpenAI-compatible', claude: 'API', openai: 'API', gemini: 'API', api: 'API'};
+function renderKeys(){
+  const K = M.keys || {}, box = $('keysBox'); box.replaceChildren();
+  const t = document.createElement('div');
+  t.textContent = `API keys are encrypted twice: AES-256-GCM in keys.enc, with the master key in the ${K.where}` + (K.passphrase ? ', itself encrypted with your passphrase.' : '. Add a passphrase for a second lock on the master key.');
+  box.append(t);
+  if (K.problem) { const e = document.createElement('div'); e.className = 'err'; e.textContent = K.problem; box.append(e); }
+  const row = document.createElement('div'); row.className = 'row';
+  const inp = (ph, ac) => { const i = document.createElement('input'); i.type = 'password'; i.placeholder = ph; i.autocomplete = ac; return i; };
+  const btn = (label, fn, primary) => { const b = document.createElement('button'); b.className = 'btn' + (primary ? ' primary' : ''); b.textContent = label; b.onclick = fn; return b; };
+  const msg = document.createElement('span'); msg.className = 'err';
+  if (K.locked && K.passphrase) {
+    const p = inp('Passphrase', 'current-password');
+    row.append(p, btn('Unlock', async () => { msg.textContent = 'Checking…'; msg.textContent = await keysAct({action: 'unlock', passphrase: p.value}); }, true), msg);
+  } else {
+    const cur = inp('Current passphrase', 'current-password'), next = inp(K.passphrase ? 'New passphrase (empty removes it)' : 'New passphrase, 10+ characters', 'new-password'), again = inp('Repeat it', 'new-password');
+    if (K.passphrase) row.append(cur);
+    row.append(next, again, btn(K.passphrase ? 'Change passphrase' : 'Set passphrase', async () => {
+      if (next.value !== again.value) { msg.textContent = 'The two do not match.'; return; }
+      if (!K.passphrase && next.value.length < 10) { msg.textContent = 'Use at least 10 characters.'; return; }
+      msg.textContent = 'Saving…'; msg.textContent = await keysAct({action: 'passphrase', passphrase: cur.value, next: next.value}) || (next.value ? 'Passphrase set. You will unlock once after each restart.' : 'Passphrase removed.');
+    }));
+    if (K.passphrase) row.append(btn('Lock now', async () => { msg.textContent = await keysAct({action: 'lock'}); }));
+    row.append(msg);
+  }
+  box.append(row);
+}
+function renderProviders(){
+  renderKeys();
+  const box = $('providerList'); box.replaceChildren();
+  const list = provs();
+  list.forEach((p, i) => {
+    const row = document.createElement('div'); row.className = 'mrow';
+    const asleep = p.vast && p.vastInfo && p.vastInfo.actual_status !== 'running';
+    const dot = document.createElement('span'); dot.className = 'sdot ' + (p.local || (p.on && p.online === true) ? 'on' : p.on && p.online === false && !asleep && !(PAID.includes(p.kind) && !p.key) ? 'down' : '');
+    const info = document.createElement('div'); info.className = 'info'; const b = document.createElement('b'); b.textContent = p.name;
+    const ty = document.createElement('span'); ty.className = 'ptype'; ty.textContent = p.local ? 'this Mac' : (TYPE[p.kind] || p.kind) + (p.where === 'rented' ? ', rented' : p.where === 'network' ? ', my network' : p.where === 'cloud' ? ', paid' : '');
+    b.append(ty);
+    const sm = document.createElement('small'); sm.textContent = provLine(p); info.append(b, sm);
+    if (p.lastAction) { const la = document.createElement('small'); la.textContent = 'Last: ' + p.lastAction; info.append(la); }
+    if (p.private === false) { const w = document.createElement('small'); w.className = 'err'; w.textContent = 'Not a private address: use https with an API key, an SSH tunnel, or Tailscale.'; info.append(w); }
+    const acts = document.createElement('div'); acts.className = 'acts';
+    const extra = document.createElement('div'); extra.className = 'pextra'; extra.hidden = true;
+    const btn = (label, fn, title, dis) => { const x = document.createElement('button'); x.className = 'btn'; x.textContent = label; if (title) x.title = title; x.disabled = !!dis; x.onclick = fn; acts.append(x); return x; };
+    const act = async body => { const r = await provAct(body); if (r.error) toast(r.error); else if (r.warning) toast(r.warning); };
+    btn('↑', () => act({action: 'up', id: p.id}), 'Earlier in the list', i === 0);
+    btn('↓', () => act({action: 'down', id: p.id}), 'Later in the list', i === list.length - 1);
+    if (!p.local) btn(p.on ? 'Switch off' : 'Switch on', () => act({action: p.on ? 'off' : 'on', id: p.id}));
+    if (PAID.includes(p.kind) || p.kind === 'compat') btn(p.key === 'saved' ? 'Replace key' : 'Add key', () => showKey(p, extra));
+    if (p.managed || p.vast) {
+      const running = p.vastInfo && p.vastInfo.actual_status === 'running';
+      btn(running ? 'Stop GPU' : 'Start GPU', () => act({action: running ? 'stop' : 'start', id: p.id}), running ? 'Stop the Vast.ai instance now' : 'Start the Vast.ai instance now');
+    }
+    if (p.ssh) btn('Forget host key', () => act({action: 'forgethost', id: p.id}), 'After a new instance, its SSH host key changes');
+    if (!p.local) btn('Budget', () => showBudget(p, extra));
+    if (PAID.includes(p.kind)) btn('Prices', () => showPrices(p, extra));
+    if (!p.builtIn) {
+      btn('Edit', () => editProvider(p));
+      btn('Remove', async () => { if (confirm(`Remove ${p.name}? Agents pinned to it use their next model.`)) act({action: 'remove', id: p.id}); });
+    }
+    row.append(dot, info, acts, extra); box.append(row);
+  });
+}
+function showKey(p, box){
+  box.hidden = false; box.replaceChildren();
+  const l = document.createElement('div'); l.textContent = `${p.name} API key. It is encrypted before it is saved and never shown again.` + (p.kind === 'openai' ? ' Create one at platform.openai.com (API keys). A ChatGPT subscription does not include API use.' : p.kind === 'gemini' ? ' Create one in Google AI Studio.' : p.kind === 'claude' ? ' Create one at console.anthropic.com.' : '');
+  const row = document.createElement('div'); row.className = 'row';
+  const i = document.createElement('input'); i.type = 'password'; i.autocomplete = 'off'; i.style.flex = '1';
+  const save = document.createElement('button'); save.className = 'btn primary'; save.textContent = 'Save key';
+  const del = document.createElement('button'); del.className = 'btn'; del.textContent = 'Remove saved key'; del.disabled = p.key !== 'saved';
+  const msg = document.createElement('span'); msg.className = 'err';
+  save.onclick = async () => { const r = await provAct({action: 'key', id: p.id, key: i.value}); i.value = ''; msg.textContent = r.error || ''; if (!r.error) toast(`${p.name} key saved, encrypted`); };
+  del.onclick = async () => { const r = await provAct({action: 'forgetkey', id: p.id}); msg.textContent = r.error || ''; };
+  row.append(i, save, del, msg); box.append(l, row); i.focus();
+}
+function showBudget(p, box){
+  box.hidden = false; box.replaceChildren();
+  const l = document.createElement('div'); l.textContent = `Monthly budget for ${p.name}, in USD. 0 means only the overall budget under Limits applies.` + (p.spent != null ? ` Spent this month: ${money(p.spent)}.` : '');
+  const row = document.createElement('div'); row.className = 'row';
+  const i = document.createElement('input'); i.type = 'number'; i.min = 0; i.max = 10000; i.value = p.cap || 0; i.style.width = '120px';
+  const save = document.createElement('button'); save.className = 'btn primary'; save.textContent = 'Save budget';
+  const msg = document.createElement('span'); msg.className = 'err';
+  save.onclick = async () => { const r = await provAct({action: 'cap', id: p.id, cap: i.value}); msg.textContent = r.error || ''; };
+  row.append(i, save, msg); box.append(l, row);
+}
+function showPrices(p, box){
+  box.hidden = false; box.replaceChildren();
+  const l = document.createElement('div'); l.textContent = 'USD per million tokens, from the provider\u2019s pricing page. Without a price, a model\u2019s cost is not counted in the budget.';
+  const t = document.createElement('table'); t.innerHTML = '<tr><th>Model</th><th>Input</th><th>Output</th><th></th></tr>';
+  Object.entries(p.prices || {}).forEach(([m, pr]) => {
+    const tr = document.createElement('tr'), a = document.createElement('td'), b = document.createElement('td'), c = document.createElement('td'), d = document.createElement('td');
+    a.textContent = m; b.textContent = '$' + pr[0]; c.textContent = '$' + pr[1];
+    const x = document.createElement('button'); x.className = 'btn'; x.textContent = 'Remove'; x.onclick = () => provAct({action: 'price', id: p.id, model: m, in: ''}).then(r => { if (r.error) toast(r.error); });
+    d.append(x); tr.append(a, b, c, d); t.append(tr);
+  });
+  const row = document.createElement('div'); row.className = 'row';
+  const m = document.createElement('input'); m.type = 'text'; m.placeholder = 'model name'; m.setAttribute('list', 'dl-' + p.id); m.style.flex = '2';
+  const dl = document.createElement('datalist'); dl.id = 'dl-' + p.id; (p.models || []).filter(chatModel).forEach(x => dl.append(new Option(x)));
+  const a = document.createElement('input'); a.type = 'number'; a.placeholder = 'input $'; a.step = '0.01'; a.min = 0; a.style.flex = '1';
+  const o = document.createElement('input'); o.type = 'number'; o.placeholder = 'output $'; o.step = '0.01'; o.min = 0; o.style.flex = '1';
+  const save = document.createElement('button'); save.className = 'btn primary'; save.textContent = 'Save price';
+  const msg = document.createElement('span'); msg.className = 'err';
+  save.onclick = async () => { const r = await provAct({action: 'price', id: p.id, model: m.value.trim(), in: a.value, out: o.value}); msg.textContent = r.error || ''; };
+  row.append(m, dl, a, o, save, msg); box.append(l, t, row);
+}
+// ---- add / edit form
+function formType(){
+  const t = $('pType').value, vast = t === 'rented' && $('pInstance').value.trim() !== '';
+  document.querySelectorAll('.addp [data-for]').forEach(e => e.hidden = !e.dataset.for.split(' ').includes(t));
+  document.querySelectorAll('.addp [data-novast]').forEach(e => e.hidden = vast);
+  document.querySelectorAll('.addp [data-vast]').forEach(e => e.hidden = !vast);
+  $('vastKeyField').hidden = !vast || ((M.keys || {}).vast === 'saved');
+  $('pUrl').placeholder = t === 'api' ? 'https://api.example.com/v1' : t === 'compat' ? 'https://my-gpu.example.com/v1' : 'http://192.168.1.20:11434';
+  $('pName').placeholder = t === 'rented' ? 'Vast RTX 4090' : t === 'compat' ? 'vLLM server' : t === 'api' ? 'OpenRouter' : 'NVIDIA laptop';
+  $('pKeyLabel').textContent = t === 'api' ? ($('pSave').dataset.edit ? 'API key (leave empty to keep the saved one)' : 'API key (stored encrypted, never shown again)') : 'API key (optional, stored encrypted)';
+}
+$('pService').onchange = () => { const [n, u] = $('pService').value.split('|'); if (u !== undefined) { $('pUrl').value = u; if (n && (!$('pName').value || [...$('pService').options].some(o => o.value.split('|')[0] === $('pName').value))) $('pName').value = n; } };
+$('pType').onchange = () => { $('pMsg').textContent = ''; formType(); }; $('pInstance').oninput = formType;
+function resetForm(){
+  $('pService').value = ''; ['pName', 'pUrl', 'pKey', 'pHourly', 'pInstance', 'pHost', 'pPort', 'pVastKey'].forEach(id => $(id).value = ''); $('vastBox').open = false; $('pMsg').textContent = '';
+  $('pCap').value = 0; $('pUser').value = 'root'; $('pKeyFile').value = '~/.ssh/id_ed25519'; $('pRemote').value = 11434; $('pAutoStart').checked = true; $('pAutoStop').value = 15; $('pWait').value = 0;
+  delete $('pSave').dataset.edit; $('pSave').textContent = 'Add provider'; $('addTitle').textContent = 'Add a provider'; $('pCancel').hidden = true; $('pType').disabled = false; formType();
+}
+function editProvider(p){
+  resetForm();
+  $('pType').value = p.kind === 'api' ? 'api' : p.kind === 'compat' ? 'compat' : p.where === 'rented' ? 'rented' : 'network'; $('pType').disabled = true;
+  $('pName').value = p.name; if (!p.ssh) $('pUrl').value = p.url;
+  $('pWhere').value = p.where === 'network' ? 'network' : 'rented'; $('pCap').value = p.cap || 0; if (p.hourly && !p.vast) $('pHourly').value = p.hourly;
+  if (p.ssh) { $('pHost').value = p.ssh.host || ''; $('pPort').value = p.ssh.port || ''; $('pUser').value = p.ssh.user || 'root'; $('pKeyFile').value = p.ssh.key || ''; $('pRemote').value = p.ssh.remotePort || 11434; }
+  if (p.vast) { $('vastBox').open = true; $('pInstance').value = p.vast.instance || ''; $('pAutoStart').checked = !!p.vast.autoStart; $('pAutoStop').value = p.vast.autoStop ?? 15; $('pWait').value = p.vast.waitMin || 0; }
+  $('pSave').dataset.edit = p.id; $('pSave').textContent = 'Save changes'; $('addTitle').textContent = 'Edit ' + p.name; $('pCancel').hidden = false; formType();
+  $('pName').scrollIntoView({block: 'center', behavior: 'smooth'}); $('pName').focus();
+}
+$('pCancel').onclick = resetForm;
+function formBody(){
+  return {id: $('pSave').dataset.edit || '', type: $('pType').value, name: $('pName').value, url: $('pUrl').value, where: $('pWhere').value, key: $('pKey').value,
+    hourly: $('pHourly').value, cap: $('pCap').value, instance: $('pInstance').value, sshHost: $('pHost').value, sshPort: $('pPort').value,
+    sshUser: $('pUser').value, sshKey: $('pKeyFile').value, remotePort: $('pRemote').value, autoStart: $('pAutoStart').checked,
+    autoStop: $('pAutoStop').value, waitMin: $('pWait').value, vastKey: $('pVastKey').value};
+}
+$('pTest').onclick = async () => {
+  $('pMsg').className = 'muted'; $('pMsg').textContent = $('pType').value === 'rented' ? 'Testing the SSH connection, up to 15 seconds…' : 'Testing…';
+  const r = await fetch('/api/providers/test', {method:'POST', headers:{'X-App':'1'}, body:JSON.stringify(formBody())});
+  if (!r.ok) { $('pMsg').className = 'err'; $('pMsg').textContent = await r.text(); return; }
+  const t = await r.json(); $('pMsg').className = t.online ? 'muted' : 'err';
+  $('pMsg').textContent = t.online ? `It answers${t.version ? ': Ollama ' + t.version : ''}, ${t.ms} ms. Models: ${(t.models || []).join(', ') || 'none yet'}.` : `Not answering: ${t.error}.`;
+};
+$('pSave').onclick = async () => {
+  const edit = $('pSave').dataset.edit;
+  $('pMsg').className = 'muted'; $('pMsg').textContent = 'Saving…';
+  const r = await provAct(Object.assign(formBody(), {action: edit ? 'update' : 'add', id: edit || ''}));
+  if (r.error) { $('pMsg').className = 'err'; $('pMsg').textContent = r.error; return; }
+  resetForm();
+  $('pMsg').className = r.warning ? 'err' : 'muted'; $('pMsg').textContent = r.warning || (edit ? 'Saved.' : 'Added. Its models appear in the lists below once it answers.');
+};
+function renderRoles(){
+  const box = $('roleList'); box.replaceChildren();
+  M.roles.forEach(r => {
+    const d = document.createElement('div'); d.className = 'role';
+    const head = document.createElement('div'); head.className = 'head';
+    const b = document.createElement('b'); b.textContent = r.name;
+    const tag = document.createElement('span'); tag.className = 'tag ' + (r.pinned ? 'pin' : 'def'); tag.textContent = r.pinned ? 'Pinned by you' : 'Default';
+    head.append(b, tag);
+    const missing = r.effective.filter(m => !installedAnywhere(m)).map(m => refLabel(m));
+    if (missing.length) { const w = document.createElement('span'); w.className = 'tag bad'; w.textContent = 'not installed: ' + missing.join(', '); head.append(w); }
+    const about = document.createElement('p'); about.className = 'about'; about.textContent = r.about;
+    const grid = document.createElement('div'); grid.className = 'sel';
+    const n = Math.min(4, Math.max(3, r.effective.length)), selects = [];
+    for (let i = 0; i < n; i++) {
+      const l = document.createElement('label'), s = document.createElement('select');
+      l.append(i === 0 ? 'Main model' : 'Fallback ' + i, s); optionsFor(s, r.effective[i] || '', i > 0); selects.push(s); grid.append(l);
+    }
+    const row = document.createElement('div'); row.className = 'row';
+    const pin = document.createElement('button'); pin.className = 'btn primary'; pin.textContent = 'Pin these';
+    const reset = document.createElement('button'); reset.className = 'btn'; reset.textContent = 'Use default'; reset.disabled = !r.pinned;
+    const msg = document.createElement('span'); msg.className = 'err';
+    const def = document.createElement('span'); def.className = 'muted'; def.style.fontSize = '13px';
+    def.textContent = 'Default: ' + r.default.map(m => refLabel(m)).join(', then ');
+    pin.onclick = async () => {
+      const chain = selects.map(s => s.value).filter(Boolean);
+      if (!chain.length) { msg.textContent = 'Choose a main model.'; return; }
+      if (!selects[0].value) { msg.textContent = 'The main model cannot be empty.'; return; }
+      if (new Set(chain).size !== chain.length) { msg.textContent = 'Each model can only be used once in a row.'; return; }
+      msg.textContent = await setting('agent.' + r.role, chain);
+    };
+    reset.onclick = async () => { msg.textContent = await setting('agent.' + r.role, null); };
+    row.append(pin, reset, def, msg);
+    d.append(head, about, grid, row); box.append(d);
+  });
+}
+function renderMacPlan(){
+  const box = $('macPlan'), v = M.mac;
+  box.hidden = !v; if (!v) return;
+  const mk = (tag, text) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return e; };
+  const kids = [mk('b', 'This Mac')];
+  kids.push(mk('p', `${v.memoryGb} GB memory, ${v.budgetGb} GB of it for models (what macOS lets the GPU use, minus room for the system). Memory pressure: ${v.pressure}.`));
+  kids.push(mk('p', `Ollama runs ${v.numParallel === 1 ? '1 call per model' : v.numParallel + ' calls per model'} and keeps up to ${v.maxLoaded} models loaded (from ${v.source}).`));
+  kids.push(mk('p', v.automatic ? 'Local calls at the same time: automatic. A call starts next to the others only if its model fits in the memory left; different models that fit run together.'
+    : 'Local calls at the same time is a fixed number below. Set it to 0 to let the app decide from memory.'));
+  if (v.recommended && v.recommended !== v.numParallel) {
+    kids.push(mk('p', `Recommended: ${v.recommended} calls per model. ${v.biggest} (${v.biggestGb} GB, your document reviewer) fits ${v.recommended} times${v.also ? ` next to ${v.also} (${v.alsoGb} GB)` : ''}, so document review can run ${v.recommended} lanes on this Mac.`));
+    if (v.mac) {
+      const row = document.createElement('div'); row.className = 'row';
+      const b = mk('button', `Apply ${v.recommended} and restart Ollama`); b.className = 'btn';
+      const note = mk('span', 'Restarts the Ollama app, only while no job is using it. Kept after a Mac restart.'); note.style.cssText = 'font-size:12px;color:var(--muted)';
+      b.onclick = async () => { b.disabled = true; b.textContent = 'Restarting Ollama…';
+        try { const r = await fetch('/api/tune', {method: 'POST', headers: {'X-App': '1', 'Content-Type': 'application/json'}, body: JSON.stringify({parallel: v.recommended})});
+          if (!r.ok) toast(await r.text()); else toast((await r.json()).message || 'Done'); } catch (e) { toast('Could not restart Ollama: ' + e.message); }
+        await loadModels(); };
+      row.append(b, note); kids.push(row);
+    } else kids.push(mk('p', `Set OLLAMA_NUM_PARALLEL=${v.recommended} where Ollama is started on this machine.`));
+  } else if (v.recommended) kids.push(mk('p', `Ollama's setting already suits your models (${v.biggest}, ${v.biggestGb} GB).`));
+  box.replaceChildren(...kids);
+}
+
+function renderLimits(){
+  renderMacPlan();
+  const box = $('limitList'); box.replaceChildren();
+  M.limits.forEach(l => {
+    const d = document.createElement('div'); d.className = 'lim';
+    const t = document.createElement('span'); t.textContent = l.name; const sm = document.createElement('small'); sm.textContent = l.about + ` Default ${l.default}.`;
+    const ctl = document.createElement('div'); ctl.className = 'ctl';
+    const inp = document.createElement('input'); inp.type = 'number'; inp.min = l.min; inp.max = l.max; inp.step = l.key === 'monthly.cap.usd' ? 1 : 1; inp.value = l.value; inp.setAttribute('aria-label', l.name);
+    const set = document.createElement('button'); set.className = 'btn'; set.textContent = 'Pin'; set.style.padding = '4px 12px';
+    const reset = document.createElement('button'); reset.className = 'btn'; reset.textContent = 'Default'; reset.style.padding = '4px 12px'; reset.disabled = !l.pinned;
+    const msg = document.createElement('span'); msg.className = 'err';
+    set.onclick = async () => { const m = await setting(l.key, inp.value); if (m) toast(m); };
+    reset.onclick = async () => { const m = await setting(l.key, null); if (m) toast(m); };
+    if (l.pinned) { const tag = document.createElement('span'); tag.className = 'tag pin'; tag.textContent = 'Pinned'; ctl.append(tag); }
+    ctl.append(inp, set, reset); d.append(t, sm, ctl); box.append(d);
+  });
+}
+
+// ---------- resizable panels ----------
+const store = {
+  get(k){ try { return localStorage.getItem('orch-' + k); } catch { return null; } },
+  set(k, v){ try { v == null ? localStorage.removeItem('orch-' + k) : localStorage.setItem('orch-' + k, v); } catch {} }
+};
+function drag(handle, cls, onMove, onEnd){
+  handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return; e.preventDefault(); handle.setPointerCapture(e.pointerId);
+    handle.classList.add('drag'); document.body.classList.add('dragging', cls);
+    const move = ev => onMove(ev), up = () => { handle.classList.remove('drag'); document.body.classList.remove('dragging', cls);
+      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); onEnd && onEnd(); };
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+  });
+}
+// sidebar width
+(function(){
+  const h = $('vsplit'), lay = $('layout'), MIN = 260, MAX = 560;
+  const apply = w => { w = Math.max(MIN, Math.min(MAX, Math.round(w))); lay.style.setProperty('--side', w + 'px'); h.setAttribute('aria-valuenow', w); h.setAttribute('aria-valuemin', MIN); h.setAttribute('aria-valuemax', MAX); return w; };
+  const saved = +store.get('side'); apply(saved || 340);
+  drag(h, 'dragcol', e => { apply(e.clientX - lay.getBoundingClientRect().left); lastFlow = ''; }, () => { store.set('side', parseInt(getComputedStyle(lay).getPropertyValue('--side'))); if (S) drawFlow(); });
+  h.addEventListener('dblclick', () => { apply(340); store.set('side', null); lastFlow = ''; if (S) drawFlow(); });
+  h.addEventListener('keydown', e => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault();
+    const w = apply((parseInt(getComputedStyle(lay).getPropertyValue('--side')) || 340) + (e.key === 'ArrowRight' ? 20 : -20)); store.set('side', w); lastFlow = ''; if (S) drawFlow(); });
+})();
+// two panels side by side
+function columns(box, handle, key, dflt){
+  const MINW = 200;
+  const apply = r => { r = Math.max(0.1, Math.min(0.9, r)); box.style.setProperty('--a', (r * 1000).toFixed(1) + 'fr'); box.style.setProperty('--b', ((1 - r) * 1000).toFixed(1) + 'fr'); handle.setAttribute('aria-valuenow', Math.round(r * 100)); return r; };
+  const ratio = () => { const a = box.children[0].getBoundingClientRect().width, b = box.lastElementChild.getBoundingClientRect().width; return a / (a + b); };
+  const saved = parseFloat(store.get(key)); apply(saved > 0 ? saved : dflt);
+  const at = x => { const rect = box.getBoundingClientRect(), hw = handle.getBoundingClientRect().width, total = rect.width - hw;
+    return Math.max(MINW, Math.min(total - MINW, x - rect.left - hw / 2)) / total; };
+  drag(handle, 'dragcol', e => apply(at(e.clientX)), () => store.set(key, ratio().toFixed(4)));
+  handle.addEventListener('dblclick', () => { apply(dflt); store.set(key, null); });
+  handle.addEventListener('keydown', e => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault(); const r = apply(ratio() + (e.key === 'ArrowRight' ? 0.03 : -0.03)); store.set(key, r.toFixed(4)); });
+}
+columns($('g2'), $('split-g2'), 'cols-g2', 1.25 / 2.25);
+columns($('mc'), $('split-mc'), 'cols-mc', 0.5);
+// height of a list: a grip under it. Dragging sets a fixed height, double-click gives the automatic one back.
+function heightGrip(body, key){
+  const g = document.createElement('div'); g.className = 'grip'; g.tabIndex = 0; g.setAttribute('role', 'separator'); g.setAttribute('aria-orientation', 'horizontal');
+  g.setAttribute('aria-label', 'Resize this list'); g.title = 'Drag to resize. Double-click to reset.'; body.after(g);
+  const set = h => { h = Math.max(60, Math.min(2000, Math.round(h))); body.style.height = h + 'px'; body.style.maxHeight = 'none'; body.style.overflow = 'auto'; return h; };
+  const saved = +store.get('h-' + key); if (saved) set(saved);
+  let y0 = 0, h0 = 0;
+  g.addEventListener('pointerdown', () => { y0 = 0; h0 = body.getBoundingClientRect().height; }, true);
+  drag(g, 'dragrow', e => { if (!y0) y0 = e.clientY; set(h0 + e.clientY - y0); }, () => store.set('h-' + key, parseInt(body.style.height)));
+  g.addEventListener('dblclick', () => { body.style.height = body.style.maxHeight = body.style.overflow = ''; store.set('h-' + key, null); });
+  g.addEventListener('keydown', e => { if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return; e.preventDefault(); store.set('h-' + key, set(body.getBoundingClientRect().height + (e.key === 'ArrowDown' ? 40 : -40))); });
+}
+[['items', 'tasks'], ['log', 'log'], ['activity', 'activity'], ['loaded', 'loaded'], ['models', 'usage'], ['outBody', 'output']].forEach(([id, key]) => heightGrip($(id), key));
+// ---------- panel views: full, summary, one line, title only ----------
+const VIEWS = [['full', 'Full size', 'Full size'], ['summary', 'Summary', 'Summary: two or three lines'], ['line', 'One line', 'Minimize to one line'], ['hidden', 'Hide', 'Hide: title only']];
+// fixed drawings, not model text, so innerHTML is safe here
+const ICON = {
+  full: '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+  summary: '<line x1="3" y1="7" x2="21" y2="7"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="17" x2="14" y2="17"/>',
+  line: '<line x1="4" y1="12" x2="20" y2="12"/>',
+  hidden: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
+  show: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>'
+};
+const icon = name => { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.classList.add('ic'); s.innerHTML = ICON[name]; return s; };
+const panels = {}; // key -> {el, set, view}
+function makeViews(onPick, exp){
+  const box = document.createElement('div'); box.className = 'views'; box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Panel size');
+  VIEWS.forEach(([v, label, tip]) => { const b = document.createElement('button'); b.type = 'button'; b.append(icon(v)); b.title = tip; b.setAttribute('aria-label', label); b.dataset.v = v; b.onclick = () => onPick(v); box.append(b); });
+  if (exp) { const e = document.createElement('button'); e.type = 'button'; e.className = 'exp'; e.append(icon('show')); e.title = 'Show this panel'; e.setAttribute('aria-label', 'Show this panel'); e.onclick = () => onPick('back'); box.append(e); }
+  return box;
+}
+document.querySelectorAll('.panel[data-key]').forEach(p => {
+  const h = p.querySelector('h3'), key = p.dataset.key, t = document.createElement('span'), one = document.createElement('span'), sum = document.createElement('p');
+  [...h.childNodes].forEach(n => t.append(n)); t.className = 'ttl'; one.className = 'sum1'; sum.className = 'sum'; sum.id = 'sum-' + key; one.id = 'one-' + key;
+  let back = 'full';
+  const st = {el: p, view: 'full'};
+  st.set = (v, keep) => {
+    if (v === 'back') v = back;
+    if (v === 'hidden' && st.view !== 'hidden') back = st.view === 'line' ? 'full' : st.view;
+    const was = st.view; st.view = v; p.dataset.view = v;
+    views.querySelectorAll('button[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+    if (!keep) store.set('view-' + key, v === 'full' ? null : v);
+    if (was !== v && v === 'full') { if (key === 'flow') lastFlow = ''; if (key === 'output') lastReport = null; if (S) { try { drawFlow(); renderOutput(); renderMac(); } catch {} } }
+  };
+  const views = makeViews(v => st.set(v), true);
+  h.append(t, one, views); p.insertBefore(sum, h.nextSibling); panels[key] = st;
+  const saved = store.get('view-' + key); if (saved && VIEWS.some(x => x[0] === saved)) st.set(saved, true); else st.set('full', true);
+});
+// all panels at once
+$('allViews').replaceWith(Object.assign(makeViews(v => Object.values(panels).forEach(p => p.set(v === 'hidden' ? 'hidden' : v))), {id: 'allViews'}));
+$('allViews').querySelectorAll('button[data-v]').forEach(b => b.removeAttribute('aria-pressed'));
+// links at the top
+function jump(id){
+  const el = $(id); if (!el) return;
+  const key = el.dataset && el.dataset.key, st = key && panels[key];
+  if (st && (st.view === 'hidden' || st.view === 'line')) st.set('summary');
+  el.scrollIntoView({behavior: 'smooth', block: 'start'});
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1300);
+}
+document.querySelectorAll('[data-go]').forEach(a => a.onclick = e => { e.preventDefault(); jump(a.dataset.go); });
+$('live').onclick = () => jump('macPanel');
+const cap = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+function summaries(){
+  if (!S) return;
+  const r = S.resources || {}, nodes = S.nodes || [], items = S.items || [], calls = S.calls || [], ev = S.events || [], [done, total] = itemsDone();
+  const act = nodes.find(n => n.state === 'active'), loops = nodes.reduce((a, n) => a + (n.loops || 0), 0), nd = nodes.filter(n => n.state === 'done').length;
+  const noun = S.mode === 'code' ? 'tasks' : S.mode === 'docreview' ? 'sections' : S.mode === 'docgen' ? 'sections' : 'steps';
+  const out = {};
+  out.flow = !nodes.length ? ['No job yet.', 'No job yet. Choose a job on the left and press Start.']
+    : [act ? `${act.label} is working${act.model ? ' with ' + act.model : ''}` : cap(S.status),
+       `${cap(S.status)}. ${nd} of ${nodes.length} steps done` + (act ? `, now ${act.label.toLowerCase()}${act.note ? ' (' + act.note + ')' : ''}` : '') + '.' + (loops ? ` Work was sent back for changes ${loops} ${loops === 1 ? 'time' : 'times'}.` : '')];
+  const gb = v => v.toFixed(1) + ' GB', pc = v => Math.round(v) + '%';
+  if (r.memTotal == null) out.mac = ['Reading memory, CPU and GPU…', 'Reading memory, CPU and GPU…'];
+  else {
+    const line = `Memory ${r.memUsed.toFixed(1)} of ${Math.round(r.memTotal)} GB, CPU ${pc(r.cpu)}` + (r.gpu == null ? '' : `, GPU ${pc(r.gpu)}`) + `, models ${gb(r.modelMem)}`;
+    const names = (r.models || []).map(m => m.name), a = (r.activity || [])[0];
+    const rm = (S.providers || []).filter(m => !m.local && m.on && (m.kind === 'ollama' || m.kind === 'compat')), up = rm.filter(m => m.online === true).length;
+    const bill = (S.providers || []).filter(m => m.billing).map(m => m.name);
+    const rl = (rm.length ? `. Other GPUs: ${up} of ${rm.length} online` : '') + (bill.length ? `, billing now: ${bill.join(', ')}` : '');
+    out.mac = [line + rl, line + rl + '. ' + (names.length ? 'In memory: ' + names.join(', ') + '.' : 'No model is in memory.') + (a ? ` Last: ${a.what} ${a.name} at ${a.time}.` : '') + (r.pressure === 'high' || r.pressure === 'critical' ? ` Memory pressure is ${r.pressure}.` : '')];
+  }
+  const running = items.find(t => t.status === 'running'), parked = items.filter(t => t.status === 'parked').length;
+  out.tasks = !total ? ['Nothing to track yet.', 'Nothing to track yet. Items appear once the plan or outline is ready.']
+    : [`${done} of ${total} ${noun} done` + (running ? `, ${clip(running.title, 40)} running` : '') + (parked ? `, ${parked} parked` : ''),
+       `${done} of ${total} ${noun} done.` + (running ? ` Now: ${running.id}, ${running.title}${running.model ? ' with ' + running.model : ''}.` : '') + (parked ? ` ${parked} parked and need your help.` : '') + (items.some(t => t.openComments) ? ` ${items.filter(t => t.openComments).length} with open review comments.` : '')];
+  const tokens = calls.reduce((a, c) => a + c.in + c.out, 0), cost = calls.reduce((a, c) => a + c.cost, 0), by = {};
+  calls.forEach(c => by[c.model] = (by[c.model] || 0) + c.in + c.out);
+  const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([m, n]) => `${m} ${fmt(n)}`).join(', ');
+  out.usage = !calls.length ? ['No model calls yet.', 'No model calls yet.']
+    : [`${calls.length} calls, ${fmt(tokens)} tokens, ` + (cost ? '$' + cost.toFixed(4) : 'no Claude cost'), `${calls.length} calls, ${fmt(tokens)} tokens, ` + (cost ? 'Claude cost $' + cost.toFixed(4) : 'no Claude cost') + `. Most tokens: ${top}.`];
+  const flat = t => String(t || '').replace(/[#*`>|_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const fl = (S.files || []).filter(f => S.mode !== 'code' || /^plan\./.test(f));
+  out.output = S.report ? [`Result ready: ${clip(flat(S.report), 90)}`, clip(flat(S.report), 260) + (fl.length ? ' Files: ' + fl.join(', ') + '.' : '')]
+    : S.plan ? [`Plan ready with ${(S.plan.tasks || []).length} tasks`, clip(S.plan.summary || '', 260) + ' Read it in plan.html or here.']
+    : ['No output yet.', 'The plan or result appears here when it is ready.'];
+  const last = ev[ev.length - 1];
+  out.timeline = !ev.length ? ['No events yet.', 'Every model call, check and review appears here.']
+    : [`${last.time} ${clip(last.message, 110)}`, ev.slice(-3).map(e => `${e.time} ${clip(e.message, 90)}`).join('  ')];
+  Object.entries(out).forEach(([k, [one, many]]) => { const a = $('one-' + k), b = $('sum-' + k); if (a && a.textContent !== one) a.textContent = one; if (b && b.textContent !== many) b.textContent = many; });
+  $('jumpPlan').hidden = !S.canRun;
+}
+
+restore(); applyMode(); refresh();
+setInterval(refresh, 1500);
+setInterval(() => { if (S && S.busy && S.nodes.length) $('jobMeta').textContent = metaText(); }, 1000);
+document.addEventListener('visibilitychange', refresh);
+addEventListener('resize', () => { lastFlow = ''; if (S) drawFlow(); });
+</script>
+</body></html>

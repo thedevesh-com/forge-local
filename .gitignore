@@ -1,0 +1,15 @@
+# build output (run.sh compiles into out/)
+out/
+*.class
+
+# macOS and editors
+.DS_Store
+.idea/
+.vscode/
+*.iml
+
+# never commit secrets: keys, settings and jobs live in ~/AI-Orchestrator, outside this folder
+keys.enc
+master.key
+*.pem
+id_*
